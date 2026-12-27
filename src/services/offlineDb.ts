@@ -2,7 +2,6 @@ import type {
   ChangeRequest,
   Contact,
   DistrictEntry,
-  GeoLocationNode,
   PendingMutation,
   UserAccount,
 } from '../types/contact';
@@ -53,10 +52,6 @@ export async function setSyncMetaValue(key: string, value: string): Promise<void
   return (await getActiveAdapter()).setSyncMetaValue(key, value);
 }
 
-export async function setSyncMetaValues(entries: Record<string, string>): Promise<void> {
-  return (await getActiveAdapter()).setSyncMetaValues(entries);
-}
-
 export async function getLastSyncAt(collection: SyncCollectionKey): Promise<number> {
   return (await getActiveAdapter()).getLastSyncAt(collection);
 }
@@ -86,12 +81,6 @@ export async function hasLocalDirectoryData(): Promise<boolean> {
 
 export async function mergeAndSaveContactsDelta(incomingContacts: Contact[]): Promise<Contact[]> {
   return (await getActiveAdapter()).mergeAndSaveContactsDelta(incomingContacts);
-}
-
-export async function mergeAndSaveGeoDelta(
-  incomingNodes: GeoLocationNode[]
-): Promise<GeoLocationNode[]> {
-  return (await getActiveAdapter()).mergeAndSaveGeoDelta(incomingNodes);
 }
 
 export async function mergeAndSaveDistrictsDelta(
@@ -136,34 +125,6 @@ export async function putCachedDistricts(districts: DistrictEntry[]): Promise<vo
   return (await getActiveAdapter()).putCachedDistricts(districts);
 }
 
-export async function getAllCachedGeoLocations(): Promise<GeoLocationNode[]> {
-  return (await getActiveAdapter()).getAllCachedGeoLocations();
-}
-
-export async function getCachedGeoLocationsByParent(parentId: string): Promise<GeoLocationNode[]> {
-  return (await getActiveAdapter()).getCachedGeoLocationsByParent(parentId);
-}
-
-export async function getCachedGeoLocationsByGovernorate(
-  governorateName: string
-): Promise<GeoLocationNode[]> {
-  return (await getActiveAdapter()).getCachedGeoLocationsByGovernorate(governorateName);
-}
-
-export async function putCachedGeoLocations(nodes: GeoLocationNode[]): Promise<void> {
-  return (await getActiveAdapter()).putCachedGeoLocations(nodes);
-}
-
-export async function replaceAllCachedGeoLocations(
-  nodes: GeoLocationNode[]
-): Promise<GeoLocationNode[]> {
-  return (await getActiveAdapter()).replaceAllCachedGeoLocations(nodes);
-}
-
-export async function deleteCachedGeoLocation(id: string): Promise<void> {
-  return (await getActiveAdapter()).deleteCachedGeoLocation(id);
-}
-
 export async function replaceAllCachedChangeRequests(reqs: ChangeRequest[]): Promise<void> {
   return (await getActiveAdapter()).replaceAllCachedChangeRequests(reqs);
 }
@@ -199,10 +160,6 @@ export async function getCachedSessionAccount(): Promise<UserAccount | null> {
 export async function clearUserSessionCache(): Promise<void> {
   // Clears only 'change_requests', 'pending_mutations', and 'session_cache'
   return (await getActiveAdapter()).clearUserSessionCache();
-}
-
-export async function clearSensitiveLocalCache(): Promise<void> {
-  return (await getActiveAdapter()).clearSensitiveLocalCache();
 }
 
 export async function logTechnicalErrorSilently(context: string, error: unknown): Promise<void> {
