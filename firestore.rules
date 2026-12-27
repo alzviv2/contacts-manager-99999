@@ -1,0 +1,1028 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Primitive Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email is string;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isSuperAdminBootstrap() {
+      return isVerified()
+        && exists(/databases/$(database)/documents/public_config/admins)
+        && get(/databases/$(database)/documents/public_config/admins).data.emails is list
+        && request.auth.token.email.lower() in get(/databases/$(database)/documents/public_config/admins).data.emails;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function inviteKeyFromEmail() {
+      return request.auth.token.email.lower().replace('[^a-z0-9]', '_');
+    }
+
+    function invitePath() {
+      return /databases/$(database)/documents/account_invites/$(inviteKeyFromEmail());
+    }
+
+    function userDocExists() {
+      return exists(userPath(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(userPath(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return isSignedIn() && userDocExists() && userDoc().active == true && userDoc().role in ['user', 'admin', 'super_admin'];
+    }
+
+    function isAdminOrAbove() {
+      return isSignedIn() && userDocExists() && userDoc().active == true && userDoc().role in ['admin', 'super_admin'];
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && userDocExists() && userDoc().active == true && userDoc().role == 'super_admin';
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUsernameReservation(data) {
+      return data.keys().hasAll(['ownerUid', 'username', 'createdAt'])
+        && data.keys().hasOnly(['ownerUid', 'username', 'createdAt'])
+        && isValidId(data.ownerUid)
+        && data.username is string && data.username.matches('^[A-Za-z0-9]{2,30}$')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'username', 'role', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('username' in data) || (data.username is string && data.username.matches('^[A-Za-z0-9]{2,30}$')))
+        && data.role in ['user', 'admin', 'super_admin']
+        && data.active is bool
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvite(data) {
+      return data.keys().hasAll(['id', 'email', 'displayName', 'role', 'active', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'email', 'displayName', 'role', 'active', 'createdBy', 'createdAt'])
+        && isValidId(data.id)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['user', 'admin', 'super_admin']
+        && data.active is bool
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPhoneList(arr) {
+      return arr is list && arr.size() <= 20 && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 40));
+    }
+
+    function isValidSocial(s) {
+      return s is map
+        && s.keys().hasOnly(['email', 'whatsapp', 'facebook', 'instagram'])
+        && (!('email' in s) || (s.email is string && s.email.size() <= 254))
+        && (!('whatsapp' in s) || (s.whatsapp is string && s.whatsapp.size() <= 120))
+        && (!('facebook' in s) || (s.facebook is string && s.facebook.size() <= 240))
+        && (!('instagram' in s) || (s.instagram is string && s.instagram.size() <= 240));
+    }
+
+    function isValidCustomFieldItem(item) {
+      return item is map
+        && item.keys().hasOnly(['label', 'value'])
+        && item.label is string && item.label.size() >= 1 && item.label.size() <= 120
+        && item.value is string && item.value.size() <= 500;
+    }
+
+    function isValidCustomFields(arr) {
+      return arr is list && arr.size() <= 50 && (arr.size() == 0 || isValidCustomFieldItem(arr[0]));
+    }
+
+    function hasNoCountry(data) {
+      return !('country' in data) || (data.country is string && data.country == '');
+    }
+
+    function contactDataMatchesVersion(cData, expectedVersion) {
+      return (('version' in cData && cData.version is int && cData.version >= 1) && cData.version == expectedVersion)
+        || (!('version' in cData && cData.version is int && cData.version >= 1) && expectedVersion == 1);
+    }
+
+    function contactVersionMatches(contactId, expectedVersion) {
+      return contactDataMatchesVersion(get(/databases/$(database)/documents/contacts/$(contactId)).data, expectedVersion);
+    }
+
+    function contactVersionAfterIncrementMatches(cBefore, cAfter) {
+      return cAfter.version is int && (
+        (('version' in cBefore && cBefore.version is int && cBefore.version >= 1) && cAfter.version == cBefore.version + 1)
+        || (!('version' in cBefore && cBefore.version is int && cBefore.version >= 1) && cAfter.version == 2)
+      );
+    }
+
+    function isValidContact(data) {
+      return data.keys().hasOnly(['id', 'name', 'country', 'batchNumber', 'governorate', 'district', 'subDistrict', 'village', 'street', 'block', 'social', 'customFields', 'phones', 'normalizedPhones', 'version', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt', 'deleted'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && (!('country' in data) || (data.country is string && data.country.size() <= 100))
+        && data.batchNumber is string && data.batchNumber.size() <= 64
+        && data.governorate is string && data.governorate.size() <= 100
+        && data.district is string && data.district.size() <= 120
+        && (!('subDistrict' in data) || (data.subDistrict is string && data.subDistrict.size() <= 120))
+        && data.village is string && data.village.size() <= 120
+        && data.street is string && data.street.size() <= 240
+        && (!('block' in data) || (data.block is string && data.block.size() <= 120))
+        && (!('social' in data) || isValidSocial(data.social))
+        && (!('customFields' in data) || isValidCustomFields(data.customFields))
+        && isValidPhoneList(data.phones)
+        && isValidPhoneList(data.normalizedPhones)
+        && data.version is int && data.version >= 1
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('deleted' in data) || data.deleted is bool);
+    }
+
+    function isValidTrashContact(data) {
+      return data.keys().hasAll(['id', 'name', 'batchNumber', 'governorate', 'district', 'village', 'street', 'phones', 'normalizedPhones', 'version', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt', 'deletedBy', 'deletedByName', 'deletedAt'])
+        && data.keys().hasOnly(['id', 'name', 'country', 'batchNumber', 'governorate', 'district', 'subDistrict', 'village', 'street', 'block', 'social', 'customFields', 'phones', 'normalizedPhones', 'version', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt', 'deletedBy', 'deletedByName', 'deletedAt', 'batchId'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && (!('country' in data) || (data.country is string && data.country.size() <= 100))
+        && data.batchNumber is string && data.batchNumber.size() <= 64
+        && data.governorate is string && data.governorate.size() <= 100
+        && data.district is string && data.district.size() <= 120
+        && (!('subDistrict' in data) || (data.subDistrict is string && data.subDistrict.size() <= 120))
+        && data.village is string && data.village.size() <= 120
+        && data.street is string && data.street.size() <= 240
+        && (!('block' in data) || (data.block is string && data.block.size() <= 120))
+        && (!('social' in data) || isValidSocial(data.social))
+        && (!('customFields' in data) || isValidCustomFields(data.customFields))
+        && isValidPhoneList(data.phones)
+        && isValidPhoneList(data.normalizedPhones)
+        && data.version is int && data.version >= 1
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.deletedBy is string && data.deletedBy.size() >= 1 && data.deletedBy.size() <= 128
+        && data.deletedByName is string && data.deletedByName.size() >= 1 && data.deletedByName.size() <= 120
+        && data.deletedAt is timestamp
+        && (!('batchId' in data) || (data.batchId is string && data.batchId.size() >= 1 && data.batchId.size() <= 80 && data.batchId.matches('^[a-zA-Z0-9_\\-]+$')));
+    }
+
+    function isValidProposedContact(data) {
+      return data is map
+        && data.keys().hasOnly(['name', 'country', 'batchNumber', 'governorate', 'district', 'subDistrict', 'village', 'street', 'block', 'social', 'customFields', 'phones', 'normalizedPhones'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && (!('country' in data) || (data.country is string && data.country.size() <= 100))
+        && data.batchNumber is string && data.batchNumber.size() <= 64
+        && data.governorate is string && data.governorate.size() <= 100
+        && data.district is string && data.district.size() <= 120
+        && (!('subDistrict' in data) || (data.subDistrict is string && data.subDistrict.size() <= 120))
+        && data.village is string && data.village.size() <= 120
+        && data.street is string && data.street.size() <= 240
+        && (!('block' in data) || (data.block is string && data.block.size() <= 120))
+        && (!('social' in data) || isValidSocial(data.social))
+        && (!('customFields' in data) || isValidCustomFields(data.customFields))
+        && isValidPhoneList(data.phones)
+        && isValidPhoneList(data.normalizedPhones);
+    }
+
+    function isValidPreviousContactSnapshot(data) {
+      return data is map
+        && data.keys().hasOnly(['name', 'country', 'batchNumber', 'governorate', 'district', 'subDistrict', 'village', 'street', 'block', 'social', 'customFields', 'phones', 'normalizedPhones'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.phones is list && data.phones.size() <= 20;
+    }
+
+    function isValidNewChangeRequest(data, requestId) {
+      return isValidId(requestId)
+        && data.keys().hasOnly(['id', 'requestType', 'targetContactId', 'targetVersion', 'proposedData', 'previousData', 'previousSummary', 'reason', 'requesterUid', 'requesterName', 'requesterEmail', 'status', 'createdAt', 'updatedAt'])
+        && data.id == requestId
+        && data.status == 'pending'
+        && data.requestType in ['create', 'update', 'delete']
+        && data.targetContactId is string && data.targetContactId.size() <= 128
+        && ((data.requestType == 'create' && data.targetContactId == '') || (data.requestType in ['update', 'delete'] && isValidId(data.targetContactId)))
+        && (!('targetVersion' in data) || (data.targetVersion is int && data.targetVersion >= 0))
+        && isValidProposedContact(data.proposedData)
+        && (!('previousData' in data) || isValidPreviousContactSnapshot(data.previousData))
+        && (!('previousSummary' in data) || (data.previousSummary is string && data.previousSummary.size() <= 1000))
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 500))
+        && data.requesterUid is string && data.requesterUid.size() >= 1 && data.requesterUid.size() <= 128
+        && data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 120
+        && data.requesterEmail is string && data.requesterEmail.size() >= 3 && data.requesterEmail.size() <= 254
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidChangeRequest(data) {
+      return data.keys().hasOnly(['id', 'requestType', 'targetContactId', 'targetVersion', 'proposedData', 'previousData', 'previousSummary', 'reason', 'requesterUid', 'requesterName', 'requesterEmail', 'status', 'reviewNote', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'appliedContactId', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.requestType in ['create', 'update', 'delete']
+        && data.targetContactId is string && data.targetContactId.size() <= 128
+        && ((data.requestType == 'create' && data.targetContactId == '') || (data.requestType in ['update', 'delete'] && isValidId(data.targetContactId)))
+        && (!('targetVersion' in data) || (data.targetVersion is int && data.targetVersion >= 0))
+        && isValidProposedContact(data.proposedData)
+        && (!('previousData' in data) || isValidPreviousContactSnapshot(data.previousData))
+        && (!('previousSummary' in data) || (data.previousSummary is string && data.previousSummary.size() <= 1000))
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 500))
+        && data.requesterUid is string && data.requesterUid.size() >= 1 && data.requesterUid.size() <= 128
+        && data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 120
+        && data.requesterEmail is string && data.requesterEmail.size() >= 3 && data.requesterEmail.size() <= 254
+        && data.status in ['pending', 'approved', 'rejected']
+        && (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 500))
+        && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128))
+        && (!('reviewedByName' in data) || (data.reviewedByName is string && data.reviewedByName.size() <= 120))
+        && (!('reviewedAt' in data) || data.reviewedAt is timestamp)
+        && (!('appliedContactId' in data) || isValidId(data.appliedContactId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGeoAuditRevertData(r) {
+      return r is map
+        && r.keys().hasAll(['mode', 'nodeId'])
+        && r.keys().hasOnly(['mode', 'nodeId', 'reviewId', 'previousNode'])
+        && r.mode in ['delete_created', 'restore_node']
+        && isValidId(r.nodeId)
+        && (!('reviewId' in r) || isValidId(r.reviewId))
+        && (!('previousNode' in r) || r.previousNode is map);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasOnly(['id', 'action', 'actorUid', 'actorName', 'actorEmail', 'actorRole', 'targetId', 'targetName', 'requestId', 'operationType', 'requesterUid', 'requesterName', 'requesterEmail', 'decision', 'reviewNote', 'beforeData', 'afterData', 'originalValue', 'approvedValue', 'geoRevertData', 'details', 'timestamp'])
+        && isValidId(data.id)
+        && data.action in ['create', 'update', 'delete', 'restore', 'permanent_delete', 'trash_empty', 'audit_clear', 'change_requests_clear', 'duplicate_merge', 'import', 'export', 'backup_create', 'backup_restore', 'geo_backup_create', 'geo_backup_restore', 'geo_manage', 'geo_import', 'geo_review_approve', 'geo_review_correct', 'geo_review_skip', 'geo_trash', 'geo_restore', 'geo_permanent_delete', 'geo_trash_empty', 'geo_merge', 'account_update', 'user_approve', 'user_reject', 'request_submit', 'approve', 'reject', 'revert', 'document_upload', 'document_delete', 'app_update_publish', 'app_update_deactivate']
+        && data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 254
+        && data.actorRole in ['user', 'admin', 'super_admin']
+        && (!('targetId' in data) || (data.targetId is string && data.targetId.size() <= 128))
+        && (!('targetName' in data) || (data.targetName is string && data.targetName.size() <= 200))
+        && (!('requestId' in data) || (data.requestId is string && data.requestId.size() <= 128))
+        && (!('operationType' in data) || (data.operationType in ['create', 'update', 'delete']))
+        && (!('requesterUid' in data) || (data.requesterUid is string && data.requesterUid.size() <= 128))
+        && (!('requesterName' in data) || (data.requesterName is string && data.requesterName.size() <= 120))
+        && (!('requesterEmail' in data) || (data.requesterEmail is string && data.requesterEmail.size() <= 254))
+        && (!('decision' in data) || (data.decision in ['pending', 'approved', 'rejected']))
+        && (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 500))
+        && (!('beforeData' in data) || isValidPreviousContactSnapshot(data.beforeData))
+        && (!('afterData' in data) || isValidPreviousContactSnapshot(data.afterData))
+        && (!('originalValue' in data) || (data.originalValue is string && data.originalValue.size() <= 500))
+        && (!('approvedValue' in data) || (data.approvedValue is string && data.approvedValue.size() <= 500))
+        && (!('geoRevertData' in data) || isValidGeoAuditRevertData(data.geoRevertData))
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 1000
+        && data.timestamp is timestamp;
+    }
+
+    function isValidDistrict(data) {
+      return data.keys().hasAll(['id', 'governorate', 'name', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'country', 'governorate', 'name', 'entryType', 'createdBy', 'createdAt', 'updatedAt', 'deleted'])
+        && isValidId(data.id)
+        && (!('country' in data) || (data.country is string && data.country.size() <= 100))
+        && data.governorate is string && data.governorate.size() >= 1 && data.governorate.size() <= 100
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('entryType' in data) || (data.entryType in ['district', 'governorate']))
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('deleted' in data) || data.deleted is bool);
+    }
+
+    function isValidGeoLocation(data) {
+      return data.keys().hasAll(['id', 'level', 'name', 'normalizedName', 'parentId', 'governorateName', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'level', 'name', 'normalizedName', 'parentId', 'country', 'governorateName', 'districtName', 'subDistrictName', 'villageName', 'streetName', 'originalSamples', 'createdBy', 'createdAt', 'updatedAt', 'deleted'])
+        && isValidId(data.id)
+        && data.level in ['governorate', 'district', 'sub_district', 'village', 'street', 'block']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.normalizedName is string && data.normalizedName.size() >= 1 && data.normalizedName.size() <= 120
+        && data.parentId is string && ((data.level == 'governorate' && data.parentId == '') || (data.level != 'governorate' && isValidId(data.parentId)))
+        && (!('country' in data) || (data.country is string && data.country.size() <= 100))
+        && data.governorateName is string && data.governorateName.size() >= 1 && data.governorateName.size() <= 100
+        && (!('districtName' in data) || (data.districtName is string && data.districtName.size() <= 120))
+        && (!('subDistrictName' in data) || (data.subDistrictName is string && data.subDistrictName.size() <= 120))
+        && (!('villageName' in data) || (data.villageName is string && data.villageName.size() <= 120))
+        && (!('streetName' in data) || (data.streetName is string && data.streetName.size() <= 240))
+        && (!('originalSamples' in data) || (data.originalSamples is list && data.originalSamples.size() <= 10 && (data.originalSamples.size() == 0 || data.originalSamples[0] is string)))
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('deleted' in data) || data.deleted is bool);
+    }
+
+    function isValidSyncMeta(data) {
+      return data.keys().hasAll(['updatedAt'])
+        && data.keys().hasOnly(['updatedAt', 'updatedBy'])
+        && data.updatedAt is timestamp
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128));
+    }
+
+    function isValidLatestBackupPointer(data) {
+      return data.keys().hasAll(['backupId', 'createdAt', 'updatedBy'])
+        && data.keys().hasOnly(['backupId', 'createdAt', 'updatedBy'])
+        && isValidId(data.backupId)
+        && data.createdAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    function isProtectedLatestBackup(backupId) {
+      return exists(/databases/$(database)/documents/meta/latest_backup)
+        && get(/databases/$(database)/documents/meta/latest_backup).data.backupId == backupId;
+    }
+
+    function isValidGeoImportJob(data) {
+      return data.keys().hasAll(['id', 'fileName', 'sourceType', 'approvalMode', 'readCount', 'addedCount', 'correctedCount', 'matchedSkippedCount', 'deferredCount', 'invalidCount', 'notImportedCount', 'notImportedReasons', 'createdBy', 'createdByName', 'createdAt'])
+        && data.keys().hasOnly(['id', 'fileName', 'sourceType', 'approvalMode', 'readCount', 'addedCount', 'correctedCount', 'matchedSkippedCount', 'deferredCount', 'invalidCount', 'notImportedCount', 'notImportedReasons', 'createdBy', 'createdByName', 'createdAt'])
+        && isValidId(data.id)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 240
+        && data.sourceType in ['excel', 'csv', 'json']
+        && data.approvalMode in ['direct_approve', 'skip_review', 'review_later', 'review_now']
+        && data.readCount is int && data.readCount >= 0
+        && data.addedCount is int && data.addedCount >= 0
+        && data.correctedCount is int && data.correctedCount >= 0
+        && data.matchedSkippedCount is int && data.matchedSkippedCount >= 0
+        && data.deferredCount is int && data.deferredCount >= 0
+        && data.invalidCount is int && data.invalidCount >= 0
+        && data.notImportedCount is int && data.notImportedCount >= 0
+        && data.notImportedReasons is list && data.notImportedReasons.size() <= 100 && (data.notImportedReasons.size() == 0 || data.notImportedReasons[0] is map)
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGeoImportReviewItem(data) {
+      return data.keys().hasAll(['id', 'importId', 'fileName', 'sourceType', 'rowIndex', 'importedAt', 'originalName', 'suggestedName', 'level', 'governorate', 'district', 'subDistrict', 'village', 'street', 'parentId', 'reason', 'candidateOptions', 'status', 'originalValue', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'importId', 'fileName', 'sourceType', 'sheetName', 'rowIndex', 'importedAt', 'originalName', 'suggestedName', 'level', 'governorate', 'district', 'subDistrict', 'village', 'street', 'parentId', 'reason', 'candidateOptions', 'status', 'originalValue', 'approvedValue', 'resolvedNodeId', 'resolutionAction', 'createdBy', 'createdAt', 'updatedAt', 'processedBy', 'processedByName', 'processedAt'])
+        && isValidId(data.id)
+        && isValidId(data.importId)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 240
+        && data.sourceType in ['excel', 'csv', 'json']
+        && (!('sheetName' in data) || (data.sheetName is string && data.sheetName.size() <= 120))
+        && data.rowIndex is int && data.rowIndex >= 1
+        && data.importedAt is timestamp
+        && data.originalName is string && data.originalName.size() <= 240
+        && data.suggestedName is string && data.suggestedName.size() <= 240
+        && data.level in ['governorate', 'district', 'sub_district', 'village', 'street', 'block']
+        && data.governorate is string && data.governorate.size() <= 120
+        && data.district is string && data.district.size() <= 120
+        && data.subDistrict is string && data.subDistrict.size() <= 120
+        && data.village is string && data.village.size() <= 120
+        && data.street is string && data.street.size() <= 240
+        && data.parentId is string && data.parentId.size() <= 128
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 500
+        && data.candidateOptions is list && data.candidateOptions.size() <= 15 && (data.candidateOptions.size() == 0 || data.candidateOptions[0] is map)
+        && data.status in ['pending', 'approved', 'corrected', 'skipped']
+        && data.originalValue is string && data.originalValue.size() <= 500
+        && (!('approvedValue' in data) || (data.approvedValue is string && data.approvedValue.size() <= 500))
+        && (!('resolvedNodeId' in data) || (data.resolvedNodeId is string && data.resolvedNodeId.size() <= 128))
+        && (!('resolutionAction' in data) || (data.resolutionAction in ['approve_suggested', 'manual_correct', 'create_new', 'skip']))
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('processedBy' in data) || (data.processedBy is string && data.processedBy.size() <= 128))
+        && (!('processedByName' in data) || (data.processedByName is string && data.processedByName.size() <= 120))
+        && (!('processedAt' in data) || data.processedAt is timestamp);
+    }
+
+    function isValidBackup(data) {
+      return data.keys().hasAll(['id', 'name', 'kind', 'contactCount', 'chunkCount', 'sizeBytes', 'checksum', 'createdBy', 'createdByName', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'kind', 'contactCount', 'chunkCount', 'sizeBytes', 'checksum', 'createdBy', 'createdByName', 'createdAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.kind in ['manual', 'auto']
+        && data.contactCount is int && data.contactCount >= 0
+        && data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 500
+        && data.sizeBytes is int && data.sizeBytes >= 0
+        && data.checksum is string && data.checksum.size() >= 8 && data.checksum.size() <= 128
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBackupChunk(data) {
+      return data.keys().hasAll(['id', 'index', 'contacts'])
+        && data.keys().hasOnly(['id', 'index', 'contacts'])
+        && isValidId(data.id)
+        && data.index is int && data.index >= 0 && data.index < 500
+        && data.contacts is list && data.contacts.size() <= 250 && (data.contacts.size() == 0 || data.contacts[0] is map);
+    }
+
+    function isValidGeoBackup(data) {
+      return data.keys().hasAll(['id', 'name', 'kind', 'nodeCount', 'chunkCount', 'sizeBytes', 'checksum', 'createdBy', 'createdByName', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'kind', 'nodeCount', 'chunkCount', 'sizeBytes', 'checksum', 'createdBy', 'createdByName', 'createdAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.kind in ['manual', 'auto', 'pre_operation']
+        && data.nodeCount is int && data.nodeCount >= 0
+        && data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 500
+        && data.sizeBytes is int && data.sizeBytes >= 0
+        && data.checksum is string && data.checksum.size() >= 8 && data.checksum.size() <= 128
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGeoBackupChunk(data) {
+      return data.keys().hasAll(['id', 'index', 'nodes'])
+        && data.keys().hasOnly(['id', 'index', 'nodes'])
+        && isValidId(data.id)
+        && data.index is int && data.index >= 0 && data.index < 500
+        && data.nodes is list && data.nodes.size() <= 250 && (data.nodes.size() == 0 || data.nodes[0] is map);
+    }
+
+    function isValidGeoTrashNode(data) {
+      return data.keys().hasAll(['id', 'level', 'name', 'normalizedName', 'parentId', 'governorateName', 'deletedBy', 'deletedByName', 'deletedAt'])
+        && isValidId(data.id)
+        && data.level in ['governorate', 'district', 'sub_district', 'village', 'street', 'block']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.governorateName is string && data.governorateName.size() >= 1 && data.governorateName.size() <= 100
+        && data.deletedBy is string && data.deletedBy.size() >= 1 && data.deletedBy.size() <= 128
+        && data.deletedByName is string && data.deletedByName.size() >= 1 && data.deletedByName.size() <= 120
+        && data.deletedAt is timestamp;
+    }
+
+    function isValidSetting(data) {
+      return data.keys().hasAll(['id', 'autoBackupEnabled', 'frequency', 'retentionCount', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'autoBackupEnabled', 'frequency', 'retentionCount', 'lastAutoBackupAt', 'updatedBy', 'updatedAt'])
+        && isValidId(data.id)
+        && data.autoBackupEnabled is bool
+        && data.frequency in ['daily', 'weekly', 'monthly']
+        && data.retentionCount is int && data.retentionCount >= 1 && data.retentionCount <= 50
+        && (!('lastAutoBackupAt' in data) || (data.lastAutoBackupAt is string && data.lastAutoBackupAt.size() <= 64))
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPermissionPolicy(data) {
+      return data.keys().hasAll(['id', 'targetType', 'targetId', 'allowedKeys', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'targetType', 'targetId', 'allowedKeys', 'updatedBy', 'updatedAt'])
+        && isValidId(data.id)
+        && data.targetType in ['role', 'user']
+        && isValidId(data.targetId)
+        && (
+          (data.targetType == 'role' && data.targetId in ['user', 'admin'] && data.id == 'role_' + data.targetId) ||
+          (data.targetType == 'user' && data.id == 'user_' + data.targetId)
+        )
+        && data.allowedKeys is list && data.allowedKeys.size() <= 50
+        && (data.allowedKeys.size() == 0 || (data.allowedKeys[0] is string && data.allowedKeys[0].size() >= 1 && data.allowedKeys[0].size() <= 80))
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApkDownloadUrl(url) {
+      return url is string
+        && url.size() >= 10
+        && url.size() <= 1000
+        && url.matches('^https://[^\\s]+$');
+    }
+
+    function isValidSha256Hex(sha) {
+      return sha is string && sha.matches('^[a-fA-F0-9]{64}$');
+    }
+
+    function isValidAppUpdate(data) {
+      return data.keys().hasAll(['id', 'versionName', 'versionCode', 'downloadUrl', 'sha256', 'source', 'changelog', 'releasedAt', 'updateType', 'minSupportedVersionCode', 'isActive', 'updatedBy', 'updatedByName', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'versionName', 'versionCode', 'apkUrl', 'downloadUrl', 'sha256', 'source', 'changelog', 'releasedAt', 'updateType', 'minSupportedVersionCode', 'isActive', 'dataBundleUrl', 'dataBundleSha256', 'dataBundleVersion', 'updatedBy', 'updatedByName', 'updatedAt'])
+        && data.id == 'app_update'
+        && data.versionName is string && data.versionName.size() >= 1 && data.versionName.size() <= 32
+        && data.versionCode is int && data.versionCode >= 1
+        && isValidApkDownloadUrl(data.downloadUrl)
+        && (!('apkUrl' in data) || isValidApkDownloadUrl(data.apkUrl))
+        && isValidSha256Hex(data.sha256)
+        && data.source in ['google_drive', 'github']
+        && data.changelog is string && data.changelog.size() <= 4000
+        && data.releasedAt is timestamp
+        && data.updateType in ['optional', 'mandatory']
+        && data.minSupportedVersionCode is int && data.minSupportedVersionCode >= 1 && data.minSupportedVersionCode <= data.versionCode
+        && data.isActive is bool
+        && (!('dataBundleUrl' in data) || (data.dataBundleUrl is string && data.dataBundleUrl.size() <= 1000))
+        && (!('dataBundleSha256' in data) || (data.dataBundleSha256 is string && data.dataBundleSha256.size() <= 64))
+        && (!('dataBundleVersion' in data) || (data.dataBundleVersion is int && data.dataBundleVersion >= 0))
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSuperAdminsConfig(data) {
+      return data.keys().hasAll(['emails'])
+        && data.keys().hasOnly(['emails', 'updatedBy', 'updatedAt'])
+        && data.emails is list
+        && data.emails.size() >= 1
+        && data.emails.size() <= 50
+        && data.emails[0] is string
+        && data.emails[0].size() >= 3
+        && data.emails[0].size() <= 254
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128))
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function retainsAtLeastOneSuperAdmin(beforeData, afterData) {
+      return afterData.emails.size() >= 1
+        && (!('emails' in beforeData) || !(beforeData.emails is list) || beforeData.emails.size() == 0 || beforeData.emails.hasAny(afterData.emails));
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'userId', 'requestId', 'requestType', 'targetName', 'decision', 'reviewedBy', 'reviewedByName', 'read', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'requestId', 'requestType', 'targetName', 'decision', 'reviewNote', 'reviewedBy', 'reviewedByName', 'read', 'createdAt', 'readAt'])
+        && isValidId(data.id)
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.requestId is string && data.requestId.size() >= 1 && data.requestId.size() <= 128
+        && data.requestType in ['create', 'update', 'delete']
+        && data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 200
+        && data.decision in ['approved', 'rejected']
+        && (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 500))
+        && data.reviewedBy is string && data.reviewedBy.size() >= 1 && data.reviewedBy.size() <= 128
+        && data.reviewedByName is string && data.reviewedByName.size() >= 1 && data.reviewedByName.size() <= 120
+        && data.read is bool
+        && data.createdAt is timestamp
+        && (!('readAt' in data) || data.readAt is timestamp);
+    }
+
+    // 4. Collection Rules
+
+    // Atomic Username Reservations: Zero PII stored; prevents duplicates case-insensitively.
+    match /usernames/{usernameId} {
+      allow get: if usernameId.matches('^[a-z0-9]{2,30}$');
+      allow list: if false;
+      allow create: if isSignedIn() && usernameId.matches('^[a-z0-9]{2,30}$')
+        && isValidUsernameReservation(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().username.lower() == usernameId
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSuperAdmin();
+    }
+
+    // Users: PII isolated to owner or super_admin. New self-registrants enter immediately as role='user', active=true.
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(userId) && isSignedIn() && isValidUser(incoming()) && incoming().uid == userId
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time
+        && (!('username' in incoming()) || (
+          existsAfter(/databases/$(database)/documents/usernames/$(incoming().username.lower()))
+          && getAfter(/databases/$(database)/documents/usernames/$(incoming().username.lower())).data.ownerUid == request.auth.uid
+        ))
+        && (
+          isSuperAdmin() ||
+          (
+            request.auth.uid == userId
+            && incoming().email.lower() == request.auth.token.email.lower()
+            && (
+              (isSuperAdminBootstrap() && incoming().role == 'super_admin' && incoming().active == true) ||
+              (isVerified() && exists(invitePath()) && incoming().role == get(invitePath()).data.role && incoming().active == get(invitePath()).data.active) ||
+              (!(isVerified() && exists(invitePath())) && incoming().role == 'user' && incoming().active == true)
+            )
+          )
+        );
+      allow update: if isValidId(userId) && isSignedIn() && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && (('createdAt' in existing() && incoming().createdAt == existing().createdAt) || (!('createdAt' in existing()) && isSuperAdmin() && incoming().createdAt == request.time))
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (
+            request.auth.uid == userId
+            && existing().active == true
+            && incoming().role == existing().role
+            && incoming().active == existing().active
+            && incoming().email == existing().email
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isSuperAdmin() && userId != request.auth.uid;
+    }
+
+    // Pre-authorized invites (super_admin manages; recipient can read own invite on first sign-in)
+    match /account_invites/{inviteId} {
+      allow get: if isValidId(inviteId) && isVerified() && (isSuperAdmin() || inviteId == inviteKeyFromEmail());
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(inviteId) && isSuperAdmin() && isValidInvite(incoming())
+        && incoming().id == inviteId
+        && (
+          !exists(/databases/$(database)/documents/public_config/admins) ||
+          !(get(/databases/$(database)/documents/public_config/admins).data.emails is list) ||
+          !(incoming().email.lower() in get(/databases/$(database)/documents/public_config/admins).data.emails)
+        )
+        && incoming().role in ['user', 'admin']
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(inviteId) && isSuperAdmin() && isValidInvite(incoming())
+        && incoming().id == existing().id
+        && incoming().email == existing().email
+        && incoming().role in ['user', 'admin']
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'active']);
+      allow delete: if isValidId(inviteId) && isSuperAdmin();
+    }
+
+    // Contacts: Read allowed to any signed-in user.
+    // Create, Update, Delete strictly enforced to admin & super_admin!
+    match /contacts/{contactId} {
+      allow get: if isValidId(contactId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(contactId) && isAdminOrAbove() && isValidContact(incoming())
+        && hasNoCountry(incoming())
+        && incoming().id == contactId
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().version == 1;
+      allow update: if isValidId(contactId) && isAdminOrAbove() && isValidContact(incoming())
+        && (hasNoCountry(incoming()) || (('country' in existing()) && ('country' in incoming()) && incoming().country == existing().country))
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && contactVersionAfterIncrementMatches(existing(), incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'country', 'batchNumber', 'governorate', 'district', 'subDistrict', 'village', 'street', 'block', 'social', 'customFields', 'phones', 'normalizedPhones', 'updatedAt', 'updatedBy', 'version', 'deleted']);
+      allow delete: if isValidId(contactId) && (
+        isSuperAdmin() ||
+        (isAdminOrAbove() && existsAfter(/databases/$(database)/documents/trash/$(contactId)))
+      );
+    }
+
+    // Change Requests: Verified active users submit create/update/delete proposals; admin & super_admin review atomically.
+    // Enforces terminal state lock (no double execution) and targetVersion consistency (no stale approval).
+    match /change_requests/{requestId} {
+      allow get: if isValidId(requestId) && isActiveUser() && (isAdminOrAbove() || existing().requesterUid == request.auth.uid);
+      allow list: if isActiveUser() && (isAdminOrAbove() || resource.data.requesterUid == request.auth.uid);
+      allow create: if isValidNewChangeRequest(incoming(), requestId)
+        && (
+          (
+            request.auth == null
+            && incoming().requestType == 'update'
+            && hasNoCountry(incoming().proposedData)
+            && incoming().requesterUid == 'visitor'
+            && incoming().requesterEmail == 'visitor@local.guest'
+            && (!('targetVersion' in incoming()) || (incoming().targetVersion is int && incoming().targetVersion >= 1))
+            && 'previousData' in incoming()
+          )
+          ||
+          (
+            isVerified() && isActiveUser()
+            && (incoming().requestType == 'delete' || hasNoCountry(incoming().proposedData))
+            && incoming().requesterUid == request.auth.uid
+            && incoming().requesterEmail.lower() == request.auth.token.email.lower()
+            && (
+              (incoming().requestType == 'create'
+                && incoming().targetContactId == ''
+                && (!('targetVersion' in incoming()) || incoming().targetVersion == 0))
+              ||
+              (incoming().requestType in ['update', 'delete']
+                && 'targetVersion' in incoming()
+                && incoming().targetVersion >= 1
+                && 'previousData' in incoming()
+                && exists(/databases/$(database)/documents/contacts/$(incoming().targetContactId))
+                && contactVersionMatches(incoming().targetContactId, incoming().targetVersion))
+            )
+          )
+        );
+      allow update: if isValidId(requestId) && isAdminOrAbove()
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewNote', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'updatedAt', 'appliedContactId'])
+        && (!('reviewNote' in incoming()) || (incoming().reviewNote is string && incoming().reviewNote.size() <= 500))
+        && incoming().reviewedBy == request.auth.uid
+        && (!('reviewedByName' in incoming()) || (incoming().reviewedByName is string && incoming().reviewedByName.size() <= 120))
+        && incoming().reviewedAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().status == 'rejected' && !('appliedContactId' in incoming()))
+          ||
+          (incoming().status == 'approved' && (
+            (existing().requestType == 'create'
+              && 'appliedContactId' in incoming()
+              && isValidId(incoming().appliedContactId)
+              && existsAfter(/databases/$(database)/documents/contacts/$(incoming().appliedContactId)))
+            ||
+            (existing().requestType == 'update'
+              && !('appliedContactId' in incoming())
+              && exists(/databases/$(database)/documents/contacts/$(existing().targetContactId))
+              && (!('targetVersion' in existing()) || contactDataMatchesVersion(get(/databases/$(database)/documents/contacts/$(existing().targetContactId)).data, existing().targetVersion))
+              && contactVersionAfterIncrementMatches(get(/databases/$(database)/documents/contacts/$(existing().targetContactId)).data, getAfter(/databases/$(database)/documents/contacts/$(existing().targetContactId)).data))
+            ||
+            (existing().requestType == 'delete'
+              && !('appliedContactId' in incoming())
+              && exists(/databases/$(database)/documents/contacts/$(existing().targetContactId))
+              && (!('targetVersion' in existing()) || contactVersionMatches(existing().targetContactId, existing().targetVersion))
+              && !existsAfter(/databases/$(database)/documents/contacts/$(existing().targetContactId))
+              && existsAfter(/databases/$(database)/documents/trash/$(existing().targetContactId)))
+          ))
+        );
+      allow delete: if isValidId(requestId) && isSuperAdmin();
+    }
+
+    // Legacy admin documents collection locked permanently
+    match /documents/{docId} {
+      allow read, write: if false;
+    }
+
+    // Trash: Create/read/restore for admin & super_admin; permanent delete & empty strictly super_admin only.
+    match /trash/{contactId} {
+      allow get: if isValidId(contactId) && isAdminOrAbove();
+      allow list: if isAdminOrAbove();
+      allow create: if isValidId(contactId) && isAdminOrAbove() && isValidTrashContact(incoming())
+        && incoming().id == contactId
+        && incoming().deletedBy == request.auth.uid
+        && incoming().deletedAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(contactId) && (
+        isSuperAdmin() ||
+        (isAdminOrAbove() && existsAfter(/databases/$(database)/documents/contacts/$(contactId)))
+      );
+    }
+
+    // Geo Trash: Permanent delete & empty restricted strictly to super_admin.
+    match /geo_trash/{nodeId} {
+      allow get: if isValidId(nodeId) && isAdminOrAbove();
+      allow list: if isAdminOrAbove();
+      allow create: if isValidId(nodeId) && isAdminOrAbove() && isValidGeoTrashNode(incoming())
+        && incoming().id == nodeId
+        && incoming().deletedBy == request.auth.uid
+        && incoming().deletedAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(nodeId) && (
+        isSuperAdmin() ||
+        (isAdminOrAbove() && existsAfter(/databases/$(database)/documents/geo_locations/$(nodeId)))
+      );
+    }
+
+    // Audit logs: Append-only, readable and clearable strictly by super_admin.
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(logId) && isActiveUser() && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().timestamp == request.time
+        && (isAdminOrAbove() || (isVerified() && incoming().actorRole == 'user' && incoming().action == 'request_submit'))
+        && (!(incoming().action in ['permanent_delete', 'duplicate_merge', 'change_requests_clear', 'audit_clear']) || isSuperAdmin());
+      allow update: if false;
+      allow delete: if isValidId(logId) && isSuperAdmin();
+    }
+
+    // Immutable Super Admin Audit Logs: Records critical super_admin actions (trash empty, audit clear, user approvals).
+    match /admin_audit_logs/{logId} {
+      allow get, list: if isSuperAdmin();
+      allow create: if isValidId(logId) && isSuperAdmin() && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().timestamp == request.time;
+      allow update, delete: if false;
+    }
+
+    // Districts: Signed-in users can read; admin/super_admin can create, update, or delete.
+    match /districts/{districtId} {
+      allow get: if isValidId(districtId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(districtId) && isAdminOrAbove() && isValidDistrict(incoming())
+        && hasNoCountry(incoming())
+        && incoming().id == districtId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(districtId) && isAdminOrAbove() && isValidDistrict(incoming())
+        && (hasNoCountry(incoming()) || (('country' in existing()) && ('country' in incoming()) && incoming().country == existing().country))
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['country', 'governorate', 'name', 'entryType', 'updatedAt', 'deleted']);
+      allow delete: if isValidId(districtId) && isAdminOrAbove();
+    }
+
+    // Sync metadata markers (meta/geo, meta/contacts) and latest backup lock pointer (meta/latest_backup).
+    match /meta/{metaId} {
+      allow get: if isValidId(metaId) && (
+        (isSignedIn() && metaId in ['geo', 'contacts']) ||
+        (isSuperAdmin() && metaId == 'latest_backup')
+      );
+      allow list: if false;
+      allow create: if isValidId(metaId) && (
+        (isAdminOrAbove() && metaId in ['geo', 'contacts']
+          && isValidSyncMeta(incoming())
+          && incoming().updatedAt == request.time) ||
+        (isSuperAdmin() && metaId == 'latest_backup'
+          && isValidLatestBackupPointer(incoming())
+          && incoming().updatedBy == request.auth.uid
+          && existsAfter(/databases/$(database)/documents/backups/$(incoming().backupId))
+          && incoming().createdAt == getAfter(/databases/$(database)/documents/backups/$(incoming().backupId)).data.createdAt)
+      );
+      allow update: if isValidId(metaId) && (
+        (isAdminOrAbove() && metaId in ['geo', 'contacts']
+          && isValidSyncMeta(incoming())
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt', 'updatedBy'])) ||
+        (isSuperAdmin() && metaId == 'latest_backup'
+          && isValidLatestBackupPointer(incoming())
+          && incoming().updatedBy == request.auth.uid
+          && existsAfter(/databases/$(database)/documents/backups/$(incoming().backupId))
+          && incoming().createdAt == getAfter(/databases/$(database)/documents/backups/$(incoming().backupId)).data.createdAt
+          && (!exists(/databases/$(database)/documents/backups/$(existing().backupId)) || incoming().createdAt >= existing().createdAt))
+      );
+      allow delete: if false;
+    }
+
+    // Geo Import Jobs: Strictly super_admin only.
+    match /geo_import_jobs/{jobId} {
+      allow get: if isValidId(jobId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(jobId) && isSuperAdmin() && isValidGeoImportJob(incoming())
+        && incoming().id == jobId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(jobId) && isSuperAdmin();
+    }
+
+    // Geo Import Deferred Reviews: Strictly super_admin only. Enforces single-processing lock.
+    match /geo_import_reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(reviewId) && isSuperAdmin() && isValidGeoImportReviewItem(incoming())
+        && incoming().id == reviewId
+        && incoming().status == 'pending'
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && !('processedBy' in incoming())
+        && !('processedByName' in incoming())
+        && !('processedAt' in incoming())
+        && exists(/databases/$(database)/documents/geo_import_jobs/$(incoming().importId));
+      allow update: if isValidId(reviewId) && isSuperAdmin() && isValidGeoImportReviewItem(incoming())
+        && incoming().id == existing().id
+        && incoming().importId == existing().importId
+        && incoming().fileName == existing().fileName
+        && incoming().sourceType == existing().sourceType
+        && incoming().rowIndex == existing().rowIndex
+        && incoming().importedAt == existing().importedAt
+        && incoming().originalName == existing().originalName
+        && incoming().originalValue == existing().originalValue
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'corrected', 'skipped']
+        && incoming().processedBy == request.auth.uid
+        && incoming().processedAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'suggestedName', 'level', 'governorate', 'district', 'subDistrict', 'village', 'street', 'parentId', 'approvedValue', 'resolvedNodeId', 'resolutionAction', 'updatedAt', 'processedBy', 'processedByName', 'processedAt']);
+      allow delete: if isValidId(reviewId) && isSuperAdmin();
+    }
+
+    // Backups & Chunks: Strictly super_admin only; latest backup cannot be deleted.
+    match /backups/{backupId} {
+      allow get: if isValidId(backupId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(backupId) && isSuperAdmin() && isValidBackup(incoming())
+        && incoming().id == backupId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(backupId) && isSuperAdmin() && !isProtectedLatestBackup(backupId);
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(backupId) && isValidId(chunkId) && isSuperAdmin();
+        allow list: if isValidId(backupId) && isSuperAdmin();
+        allow create: if isValidId(backupId) && isValidId(chunkId) && isSuperAdmin()
+          && exists(/databases/$(database)/documents/backups/$(backupId))
+          && isValidBackupChunk(incoming())
+          && incoming().id == chunkId;
+        allow update: if false;
+        allow delete: if isValidId(backupId) && isValidId(chunkId) && isSuperAdmin() && !isProtectedLatestBackup(backupId);
+      }
+    }
+
+    // Geo Backups & Chunks: Independent geographic DB backup snapshots, strictly super_admin only.
+    match /geo_backups/{backupId} {
+      allow get: if isValidId(backupId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(backupId) && isSuperAdmin() && isValidGeoBackup(incoming())
+        && incoming().id == backupId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(backupId) && isSuperAdmin();
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(backupId) && isValidId(chunkId) && isSuperAdmin();
+        allow list: if isValidId(backupId) && isSuperAdmin();
+        allow create: if isValidId(backupId) && isValidId(chunkId) && isSuperAdmin()
+          && exists(/databases/$(database)/documents/geo_backups/$(backupId))
+          && isValidGeoBackupChunk(incoming())
+          && incoming().id == chunkId;
+        allow update: if false;
+        allow delete: if isValidId(backupId) && isValidId(chunkId) && isSuperAdmin();
+      }
+    }
+
+    // App Settings: Strictly super_admin only.
+    match /app_settings/{settingId} {
+      allow get: if isValidId(settingId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(settingId) && isSuperAdmin() && isValidSetting(incoming())
+        && incoming().id == settingId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId) && isSuperAdmin() && isValidSetting(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(settingId) && isSuperAdmin();
+    }
+
+    // Permission Policies: Role defaults (role_user, role_admin) and per-user overrides (user_{uid}).
+    // Readable by owning signed-in user (own doc + role docs); writable strictly by super_admin.
+    match /permission_policies/{policyId} {
+      allow get: if isValidId(policyId) && isSignedIn() && (
+        isSuperAdmin() ||
+        policyId in ['role_user', 'role_admin'] ||
+        policyId == 'user_' + request.auth.uid
+      );
+      allow list: if isSuperAdmin();
+      allow create, update: if isValidId(policyId) && isSuperAdmin() && isValidPermissionPolicy(incoming())
+        && incoming().id == policyId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(policyId) && isSuperAdmin();
+    }
+
+    // Centralized Public & Admin Config:
+    // - public_config/app_update: single-doc get; writes strictly restricted to super_admin.
+    // - public_config/admins: read & write strictly restricted to super_admin (delete denied to keep at least one super_admin).
+    // - list and all other public_config docs stay denied.
+    match /public_config/{configId} {
+      allow get: if configId == 'app_update';
+      allow get: if configId == 'admins' && isSuperAdmin();
+      allow list: if false;
+      allow create, update: if configId == 'app_update' && isSuperAdmin()
+        && isValidAppUpdate(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow create: if configId == 'admins' && isSuperAdmin()
+        && isValidSuperAdminsConfig(incoming());
+      allow update: if configId == 'admins' && isSuperAdmin()
+        && isValidSuperAdminsConfig(incoming())
+        && retainsAtLeastOneSuperAdmin(existing(), incoming());
+      allow delete: if configId == 'app_update' && isSuperAdmin();
+    }
+
+    // Change Request Outcome Notifications: Delivered strictly to the owning registered user.
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isActiveUser() && (existing().userId == request.auth.uid || isSuperAdmin());
+      allow list: if isActiveUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow create: if isValidId(notificationId) && isAdminOrAbove() && isValidNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().reviewedBy == request.auth.uid
+        && incoming().read == false
+        && incoming().createdAt == request.time
+        && !('readAt' in incoming());
+      allow update: if isValidId(notificationId) && isActiveUser() && existing().userId == request.auth.uid
+        && isValidNotification(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().requestId == existing().requestId
+        && incoming().requestType == existing().requestType
+        && incoming().targetName == existing().targetName
+        && incoming().decision == existing().decision
+        && incoming().reviewedBy == existing().reviewedBy
+        && incoming().reviewedByName == existing().reviewedByName
+        && incoming().createdAt == existing().createdAt
+        && incoming().read == true
+        && incoming().readAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAt']);
+      allow delete: if isValidId(notificationId) && (isSuperAdmin() || (isActiveUser() && existing().userId == request.auth.uid));
+    }
+  }
+}

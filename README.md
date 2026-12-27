@@ -1,11 +1,15 @@
-<div align="center">
+# دليل جهات الاتصال (contacts-manager)
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+تطبيق دليل جهات الاتصال للدفعتين 40 و41، مع إدارة البيانات الجغرافية والمزامنة عبر Firebase.
 
-  <h1>Built with AI Studio</h2>
+## المكوّنات
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+- **الويب** (`src/`، `server.ts`، `vite.config.ts`): واجهة React + TypeScript + Tailwind، مع خادم Express.
+- **تطبيق أندرويد** (`android/`): تطبيق أصلي بـ Jetpack Compose، معرّف الحزمة `com.contacts.manager`.
+- **الاختبارات** (`tests/`): اختبارات Node.js للتحقق من المنطق.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## التشغيل المحلي (الويب)
 
-</div>
+```bash
+npm install
+npm run dev

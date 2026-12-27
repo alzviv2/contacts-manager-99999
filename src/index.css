@@ -1,0 +1,772 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --app-bg: #f4f7f5;
+  --app-bg-gradient: linear-gradient(135deg, #f4f7f5 0%, #e6f4ed 55%, #ccfbf1 100%);
+  --app-surface: #ffffff;
+  --app-elevated: #e6f4ed;
+  --app-surface-muted: #e6f4ed;
+  --app-border: #14b8a6;
+  --app-text: #0f172a;
+  --app-text-muted: #475569;
+  --app-primary: #0f766e;
+  --app-primary-strong: #0f766e;
+  --app-accent: #0f766e;
+  --accent: var(--app-accent);
+  --app-accent-soft: #ccfbf1;
+  --app-on-accent: #ffffff;
+  --app-header-bg: #e6f4ed;
+  --icon-size: 1.15em;
+  --selected-font: 14px;
+  --font-scale: 1;
+  --font-simplified: 'Simplified Arabic', 'Traditional Arabic', system-ui, -apple-system, serif;
+  --touch-min: 44px;
+}
+
+@layer base {
+  html {
+    font-size: 14px;
+    font-family: var(--font-simplified);
+    direction: rtl;
+    background-color: var(--app-bg);
+    color: var(--app-text);
+  }
+
+  body {
+    font-family: var(--font-simplified);
+    background-color: var(--app-bg);
+    color: var(--app-text);
+  }
+
+  button, input, select, textarea {
+    font-family: inherit;
+  }
+
+  h1, h2, h3 {
+    font-family: var(--font-simplified);
+  }
+
+  .font-mono-tabular {
+    font-family: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', 'Segoe UI Mono', Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.contact-card-shell h3.contact-card-name {
+  font-family: var(--font-simplified);
+  font-weight: 700;
+  line-height: 1.5;
+  padding-block: 0.05em;
+  letter-spacing: 0;
+}
+
+.simplified-arabic-title {
+  font-family: var(--font-simplified);
+  letter-spacing: 0;
+}
+
+.theme-surface {
+  background-color: var(--app-surface);
+  color: var(--app-text);
+  border-color: var(--app-border);
+}
+
+.theme-elevated {
+  background-color: var(--app-elevated);
+  color: var(--app-text);
+  border-color: var(--app-border);
+}
+
+.theme-accent-soft {
+  background-color: var(--app-accent-soft);
+  color: var(--app-text);
+  border-color: var(--app-border);
+}
+
+.theme-border {
+  border-color: var(--app-border);
+}
+
+.theme-header {
+  background-color: var(--app-header-bg);
+  border-color: var(--app-border);
+  color: var(--app-text);
+}
+
+.theme-muted-text {
+  color: var(--app-text-muted);
+}
+
+/* Accent & On-Accent tokens */
+.bg-\[\#004D46\] {
+  background-color: var(--app-primary-strong) !important;
+  color: var(--app-on-accent) !important;
+}
+
+.text-\[\#004D46\] {
+  color: var(--app-primary-strong) !important;
+}
+
+.border-\[\#004D46\] {
+  border-color: var(--app-primary-strong) !important;
+}
+
+.focus\:border-\[\#004D46\]:focus {
+  border-color: var(--app-primary-strong) !important;
+}
+
+.accent-\[\#004D46\] {
+  accent-color: var(--app-primary-strong) !important;
+}
+
+.text-\[\#20B2A6\]:not([data-whatsapp-preserved="true"]),
+.text-\[\#0891b2\]:not([data-whatsapp-preserved="true"]) {
+  color: var(--app-accent) !important;
+}
+
+.border-\[\#004D46\]\/35,
+.border-\[\#004D46\]\/40,
+.border-\[\#004D46\]\/45,
+.hover\:border-\[\#004D46\]\/45:hover {
+  border-color: var(--app-border) !important;
+}
+
+.ring-\[\#004D46\]\/15,
+.ring-\[\#004D46\]\/30,
+.focus\:ring-\[\#004D46\]\/15:focus,
+.focus\:ring-\[\#004D46\]\/30:focus {
+  --tw-ring-color: var(--app-accent-soft) !important;
+}
+
+/* ============================================================================
+   Full-App 9-Color Theme Synchronization (All screens, modals, menus, inputs)
+   Unlayered rules cleanly override Tailwind utilities while preserving inline
+   style previews and strictly excluding WhatsApp elements & dark tooltips.
+   ============================================================================ */
+
+/* 2. Cards & Modal Surfaces (--app-surface) */
+html[data-theme] .bg-white:not([data-whatsapp-preserved="true"]):not([role="tooltip"]),
+html[data-theme] .dark\:bg-slate-900:not([data-whatsapp-preserved="true"]):not([role="tooltip"]),
+html[data-theme] .dark\:bg-slate-800:not([data-whatsapp-preserved="true"]):not([role="tooltip"]) {
+  background-color: var(--app-surface);
+}
+
+/* 3. Elevated Containers, Panels, Chips & Hover States (--app-elevated) */
+html[data-theme] .bg-slate-50:not([data-whatsapp-preserved="true"]),
+html[data-theme] .bg-slate-50\/60:not([data-whatsapp-preserved="true"]),
+html[data-theme] .bg-slate-50\/70:not([data-whatsapp-preserved="true"]),
+html[data-theme] .bg-slate-100:not([data-whatsapp-preserved="true"]),
+html[data-theme] .bg-slate-200:not([data-whatsapp-preserved="true"]),
+html[data-theme] .bg-\[\#FDFBF7\],
+html[data-theme] .dark\:bg-slate-800\/30:not([data-whatsapp-preserved="true"]),
+html[data-theme] .dark\:bg-slate-800\/35:not([data-whatsapp-preserved="true"]),
+html[data-theme] .dark\:bg-slate-800\/40:not([data-whatsapp-preserved="true"]),
+html[data-theme] .dark\:bg-slate-800\/80:not([data-whatsapp-preserved="true"]),
+html[data-theme] .dark\:bg-slate-800\/90:not([data-whatsapp-preserved="true"]),
+html[data-theme] .dark\:bg-slate-700:not([data-whatsapp-preserved="true"]) {
+  background-color: var(--app-elevated);
+}
+
+html[data-theme] .hover\:bg-slate-50:not([data-whatsapp-preserved="true"]):hover,
+html[data-theme] .hover\:bg-slate-100:not([data-whatsapp-preserved="true"]):hover,
+html[data-theme] .hover\:bg-slate-200\/70:not([data-whatsapp-preserved="true"]):hover,
+html[data-theme] .hover\:bg-\[\#F3EFE6\]:hover,
+html[data-theme] .dark\:hover\:bg-slate-800:not([data-whatsapp-preserved="true"]):hover,
+html[data-theme] .dark\:hover\:bg-slate-700:not([data-whatsapp-preserved="true"]):hover,
+html[data-theme] .dark\:hover\:bg-slate-700\/60:not([data-whatsapp-preserved="true"]):hover,
+html[data-theme] .dark\:hover\:bg-slate-700\/70:not([data-whatsapp-preserved="true"]):hover {
+  background-color: var(--app-elevated);
+}
+
+/* 4. Accent & On-Accent for secondary accent fills (--app-primary-strong / --app-accent / --app-on-accent) */
+html[data-theme] .bg-\[\#009B72\]:not([data-whatsapp-preserved="true"]),
+html[data-theme] .bg-teal-700:not([data-whatsapp-preserved="true"]) {
+  background-color: var(--app-primary-strong);
+  color: var(--app-on-accent);
+}
+
+html[data-theme] .bg-\[\#004D46\] .text-white,
+html[data-theme] .bg-\[\#009B72\]:not([data-whatsapp-preserved="true"]) .text-white,
+html[data-theme] .bg-teal-700:not([data-whatsapp-preserved="true"]) .text-white {
+  color: var(--app-on-accent);
+}
+
+html[data-theme] .text-\[\#009B72\]:not([data-whatsapp-preserved="true"]),
+html[data-theme] .text-teal-400:not([data-whatsapp-preserved="true"]),
+html[data-theme] .text-teal-700:not([data-whatsapp-preserved="true"]),
+html[data-theme] .text-teal-800:not([data-whatsapp-preserved="true"]),
+html[data-theme] .text-teal-900:not([data-whatsapp-preserved="true"]),
+html[data-theme] .hover\:text-teal-700:not([data-whatsapp-preserved="true"]):hover,
+html[data-theme] .hover\:text-teal-800:not([data-whatsapp-preserved="true"]):hover,
+html[data-theme] .dark\:text-teal-400:not([data-whatsapp-preserved="true"]),
+html[data-theme] .dark\:text-teal-300:not([data-whatsapp-preserved="true"]),
+html[data-theme] .dark\:text-teal-200:not([data-whatsapp-preserved="true"]) {
+  color: var(--app-primary-strong);
+}
+
+/* 5. Soft Accent surfaces & hovers (--app-accent-soft) */
+html[data-theme] .bg-teal-50:not([data-whatsapp-preserved="true"]),
+html[data-theme] .bg-teal-50\/40:not([data-whatsapp-preserved="true"]),
+html[data-theme] .bg-teal-50\/70:not([data-whatsapp-preserved="true"]),
+html[data-theme] .bg-teal-50\/80:not([data-whatsapp-preserved="true"]),
+html[data-theme] .bg-teal-50\/90:not([data-whatsapp-preserved="true"]),
+html[data-theme] .bg-teal-100:not([data-whatsapp-preserved="true"]),
+html[data-theme] .bg-teal-100\/70:not([data-whatsapp-preserved="true"]),
+html[data-theme] .bg-teal-100\/80:not([data-whatsapp-preserved="true"]),
+html[data-theme] .bg-\[\#E2ECE9\],
+html[data-theme] .dark\:bg-teal-950\/25:not([data-whatsapp-preserved="true"]),
+html[data-theme] .dark\:bg-teal-950\/30:not([data-whatsapp-preserved="true"]),
+html[data-theme] .dark\:bg-teal-950\/40:not([data-whatsapp-preserved="true"]),
+html[data-theme] .dark\:bg-teal-950\/60:not([data-whatsapp-preserved="true"]),
+html[data-theme] .dark\:bg-teal-900\/40:not([data-whatsapp-preserved="true"]),
+html[data-theme] .dark\:bg-teal-900\/50:not([data-whatsapp-preserved="true"]) {
+  background-color: var(--app-accent-soft);
+}
+
+html[data-theme] .hover\:bg-teal-50:not([data-whatsapp-preserved="true"]):hover,
+html[data-theme] .hover\:bg-teal-50\/40:not([data-whatsapp-preserved="true"]):hover,
+html[data-theme] .hover\:bg-teal-100:not([data-whatsapp-preserved="true"]):hover,
+html[data-theme] .hover\:bg-teal-100\/70:not([data-whatsapp-preserved="true"]):hover,
+html[data-theme] .dark\:hover\:bg-teal-950\/30:not([data-whatsapp-preserved="true"]):hover,
+html[data-theme] .dark\:hover\:bg-teal-950\/40:not([data-whatsapp-preserved="true"]):hover,
+html[data-theme] .dark\:hover\:bg-teal-950\/45:not([data-whatsapp-preserved="true"]):hover,
+html[data-theme] .dark\:hover\:bg-teal-950\/50:not([data-whatsapp-preserved="true"]):hover {
+  background-color: var(--app-accent-soft);
+}
+
+/* 6. Primary Text across headings, labels, modals & inputs (--app-text) */
+html[data-theme] .text-slate-900:not([role="tooltip"]),
+html[data-theme] .text-slate-800:not([role="tooltip"]),
+html[data-theme] .text-slate-700:not([role="tooltip"]),
+html[data-theme] .dark\:text-slate-100:not([role="tooltip"]),
+html[data-theme] .dark\:text-slate-200:not([role="tooltip"]) {
+  color: var(--app-text);
+}
+
+/* 7. Secondary / Muted Text (--app-text-muted) */
+html[data-theme] .text-slate-600:not([role="tooltip"]),
+html[data-theme] .text-slate-500:not([role="tooltip"]),
+html[data-theme] .text-slate-400:not([role="tooltip"]),
+html[data-theme] .dark\:text-slate-300:not([role="tooltip"]),
+html[data-theme] .dark\:text-slate-400:not([role="tooltip"]) {
+  color: var(--app-text-muted);
+}
+
+/* 8. Borders & Dividers (--app-border) */
+html[data-theme] .border-slate-200,
+html[data-theme] .border-slate-200\/80,
+html[data-theme] .border-slate-200\/70,
+html[data-theme] .border-slate-300,
+html[data-theme] .border-teal-200,
+html[data-theme] .border-teal-300,
+html[data-theme] .border-teal-600,
+html[data-theme] .border-teal-700,
+html[data-theme] .border-teal-700\/40,
+html[data-theme] .border-teal-800,
+html[data-theme] .border-teal-800\/60,
+html[data-theme] .border-\[\#E5DFD3\],
+html[data-theme] .dark\:border-slate-700,
+html[data-theme] .dark\:border-slate-700\/80,
+html[data-theme] .dark\:border-slate-600,
+html[data-theme] .dark\:border-teal-800,
+html[data-theme] .dark\:border-teal-800\/60 {
+  border-color: var(--app-border);
+}
+
+html[data-theme] .focus\:border-teal-700:focus,
+html[data-theme] .hover\:border-teal-700:hover {
+  border-color: var(--app-primary-strong);
+}
+
+/* Form Controls: Inputs, Textareas, Selects */
+html[data-theme] input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+html[data-theme] textarea,
+html[data-theme] select {
+  background-color: var(--app-surface);
+  color: var(--app-text);
+  border-color: var(--app-border);
+}
+
+html[data-theme] input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"])::placeholder,
+html[data-theme] textarea::placeholder {
+  color: var(--app-text-muted);
+  opacity: 0.78;
+}
+
+html select,
+html option {
+  background-color: var(--app-surface);
+  color: var(--app-text);
+}
+
+html.dark select,
+html.dark option {
+  background-color: var(--app-surface);
+  color: var(--app-text);
+}
+
+/* Mandatory WhatsApp Preservation across every theme */
+[data-whatsapp-preserved="true"],
+a[href*="wa.me"],
+a[href^="whatsapp:"] {
+  color: #25D366 !important;
+}
+
+[data-whatsapp-preserved="true"]:hover,
+a[href*="wa.me"]:hover,
+a[href^="whatsapp:"]:hover {
+  background-color: rgba(37, 211, 102, 0.14) !important;
+}
+
+[data-whatsapp-preserved="true"] svg,
+a[href*="wa.me"] svg,
+a[href^="whatsapp:"] svg {
+  color: #25D366 !important;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.card-size-btn {
+  font-size: inherit;
+}
+
+.card-size-btn svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  display: block;
+}
+
+button, a, [role="button"], [role="radio"], summary {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  cursor: pointer;
+  transition: transform 0.08s ease, background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+button:active, [role="button"]:active, [role="radio"]:active {
+  transform: scale(0.94);
+}
+
+button:focus-visible, a:focus-visible, input:focus-visible {
+  outline: 0.125rem solid var(--app-primary-strong);
+  outline-offset: 0.125rem;
+}
+
+/* ============================================================================
+   Unified Relative SVG Icon System
+   - General SVGs follow surrounding text in [1em .. 1.25em] (default 1.15em)
+   - Card & Phone-row SVGs use compact 0.85em (max 1em)
+   - Phone-row buttons: 1.5em x 1.5em, padding: 0, gap: 0.25em
+   - Avatar containers (.avatar / [data-avatar]) are flexible: 2.5em x 2.5em
+   ============================================================================ */
+svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  min-width: 0.85em;
+  min-height: 0.85em;
+  max-width: 1.15em;
+  max-height: 1.15em;
+  flex-shrink: 0;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.address-location-svg {
+  width: 2.25em;
+  height: 2.25em;
+  min-width: 2.25em;
+  min-height: 2.25em;
+  max-width: 2.25em;
+  max-height: 2.25em;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.avatar,
+[data-avatar] {
+  width: 2.5em;
+  height: 2.5em;
+}
+
+.theme-svg-icon {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  display: block;
+  color: inherit;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.theme-svg-grid {
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+
+.theme-svg-cat {
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+
+.theme-svg-bar {
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+
+.theme-svg-quick {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  pointer-events: none;
+}
+
+.theme-color-fill-btn {
+  width: 1.8em;
+  height: 1.8em;
+  min-width: 1.8em;
+  min-height: 1.8em;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--app-primary-strong);
+  opacity: 0.85;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.5em;
+  flex-shrink: 0;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+
+.theme-color-fill-btn:hover {
+  opacity: 1;
+  background-color: rgba(184, 107, 31, 0.12);
+}
+
+.theme-color-fill-btn:active {
+  opacity: 0.6;
+}
+
+.theme-color-fill-btn svg {
+  width: 1.15em;
+  height: 1.15em;
+  min-width: 1.15em;
+  min-height: 1.15em;
+  max-width: 1.15em;
+  max-height: 1.15em;
+  fill: currentColor;
+  stroke: none;
+  display: block;
+  pointer-events: none;
+}
+
+/* Relative Buttons & Containers (Auto width, unified 2.5em default) */
+.btn-relative-base {
+  width: auto;
+  padding: 0.45em 0.85em;
+  min-height: 2.5em;
+  min-width: 2.5em;
+  border-radius: 0.75em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45em;
+  font-size: 1em;
+  line-height: 1.3;
+  box-sizing: border-box;
+}
+
+.btn-tile-relative {
+  width: auto;
+  height: 2.5em;
+  min-width: 2.5em;
+  min-height: 2.5em;
+  padding: 0.35em;
+  border-radius: 0.75em;
+  border-width: 0.1em;
+  border-style: solid;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.btn-container-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  align-items: center;
+}
+
+.search-field-relative {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+}
+
+/* Borderless transparent Eye & Favorite buttons on ContactCard */
+.card-action-icon-btn {
+  border: none;
+  background: transparent;
+  padding: 0.25em;
+  min-width: 1.8em;
+  min-height: 1.8em;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 0.45em;
+  line-height: 1;
+  transition: transform 0.08s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.card-action-icon-btn:hover {
+  opacity: 0.8;
+}
+
+.card-action-icon-btn svg,
+.phone-row-btn svg,
+.contact-card-shell svg {
+  width: 0.85em;
+  height: 0.85em;
+  min-width: 0.85em;
+  min-height: 0.85em;
+  max-width: 1em;
+  max-height: 1em;
+  display: block;
+  pointer-events: none;
+}
+
+.card-action-icon-btn.person-eye-btn {
+  min-width: 2em;
+  min-height: 2em;
+}
+
+.card-action-icon-btn.person-eye-btn svg {
+  width: 1.15em;
+  height: 1.15em;
+  min-width: 1.15em;
+  min-height: 1.15em;
+  max-width: 1.15em;
+  max-height: 1.15em;
+}
+
+.card-action-icon-btn.favorite-btn {
+  width: 2em;
+  height: 2em;
+  min-width: 2em;
+  min-height: 2em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.card-action-icon-btn.is-favorite {
+  color: var(--accent);
+}
+
+.home-pin-icon-wrap {
+  width: 1.4em;
+  height: 1.4em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--app-accent);
+}
+
+.home-pin-icon-wrap svg {
+  width: 1em;
+  height: 1em;
+  min-width: 1em;
+  min-height: 1em;
+  max-width: 1em;
+  max-height: 1em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  display: block;
+  pointer-events: none;
+}
+
+/* Phone Row Actions: tight 0.25em gap, compact 1.5em x 1.5em buttons, zero extra padding */
+.phone-actions-group {
+  display: flex;
+  align-items: center;
+  gap: 0.25em;
+  margin: 0;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.phone-row-btn {
+  width: 1.5em;
+  height: 1.5em;
+  min-width: 1.5em;
+  min-height: 1.5em;
+  padding: 0;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.expand-on-select {
+  transition: transform 0.08s ease, background-color 0.15s ease;
+}
+
+/* Inline Circular Font Size Stepper & Toolbar Consistency (always proportional across 8px -> 20px) */
+.toolbar-fixed-scale,
+.font-size-stepper {
+  font-size: 14px;
+}
+
+.font-size-stepper {
+  height: 2.5em;
+  min-height: 2.5em;
+  width: auto;
+  box-sizing: border-box;
+}
+
+.font-size-stepper-circle {
+  width: 1.9em;
+  height: 1.9em;
+  min-width: 1.9em;
+  min-height: 1.9em;
+  box-sizing: border-box;
+}
+
+.font-size-stepper-value {
+  font-size: 0.86em;
+  line-height: 1;
+}
+
+.font-size-stepper-icon {
+  width: 1.15em !important;
+  height: 1.15em !important;
+  min-width: 1.15em !important;
+  min-height: 1.15em !important;
+  max-width: 1.15em !important;
+  max-height: 1.15em !important;
+  display: block;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+/* ============================================================================
+   Live Global Font Scaling (8px -> 20px, base 14px) across all app texts
+   while keeping html root (14px) & toolbar controls undistorted
+   ============================================================================ */
+body,
+.contact-card-shell,
+.fixed.inset-0 > div {
+  font-size: var(--selected-font, 14px);
+}
+
+/* Global Modal & Virtual Keyboard Viewport Adaptation (all current & future modals) */
+.fixed.inset-0 {
+  overscroll-behavior: none;
+  overflow: hidden;
+  max-height: 100dvh;
+}
+
+.fixed.inset-0 > div {
+  margin-block: 0;
+  max-height: calc(100dvh - 1rem);
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+
+.fixed.inset-0 > div.flex-col {
+  overflow: hidden;
+}
+
+.fixed.inset-0 > div.flex-col > :not(.overflow-y-auto) {
+  flex-shrink: 0;
+}
+
+.fixed.inset-0 > div.flex-col > .overflow-y-auto:not([data-modal-controls="true"]):not(.shrink-0) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+
+.fixed.inset-0 > div.flex-col > [data-modal-controls="true"] {
+  flex-shrink: 0;
+  overscroll-behavior: contain;
+}
+
+/* Active Button Border Rule */
+button.active,
+[role="radio"][aria-checked="true"] {
+  border-color: var(--accent);
+}
+
+/* Geo suggestions dropdown */
+.geo-suggest-list {
+  z-index: 20;
+  max-height: 12rem;
+  overflow-y: auto;
+}
+
+/* Settings Modal Design Tokens */
+.settings-modal-panel {
+  border-color: var(--app-border);
+  background-color: var(--app-surface);
+  color: var(--app-text);
+}
+
+.settings-option {
+  min-height: var(--touch-min);
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+}
+
+.settings-option:hover {
+  border-color: var(--app-accent);
+}
+
+.settings-close-btn {
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Classic List View Mode */
+.contact-card-shell[data-view-mode="classic"] {
+  border-radius: 0.65rem;
+  padding: 0.55rem 0.75rem;
+  box-shadow: none;
+}
+
+.contact-card-shell[data-view-mode="classic"] [data-phone-text="true"] {
+  font-size: 0.92em;
+}
+
+/* Phone & Email LTR enforcement */
+input[type="tel"],
+input[type="email"],
+[data-phone-text="true"],
+.ltr-field {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
