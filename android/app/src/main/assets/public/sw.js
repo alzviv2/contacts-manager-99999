@@ -67,7 +67,7 @@ if (!self.define) {
     });
   };
 }
-define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
+define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
 
   self.skipWaiting();
   workbox.clientsClaim();
@@ -90,7 +90,7 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "1e33f5b4e1df1879271c5197b58fd7dc"
   }, {
     "url": "index.html",
-    "revision": "48495a13de09a30965f8476500f2abbe"
+    "revision": "88d36b9298a48b71bacac8e9eae2dadc"
   }, {
     "url": "icon.svg",
     "revision": "503de9a51504b57e4da9fe56ce37496e"
@@ -101,28 +101,22 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "assets/xlsx-DILO5d-A.js",
     "revision": null
   }, {
-    "url": "assets/web-7JZctdB8.js",
+    "url": "assets/web-B9g5fVdy.js",
     "revision": null
   }, {
-    "url": "assets/sqliteAdapter-DxiVhxjA.js",
+    "url": "assets/sqliteAdapter-B5VsZK3h.js",
     "revision": null
   }, {
-    "url": "assets/index-LO-uTLlH.js",
+    "url": "assets/index-b9-Au7yC.js",
     "revision": null
   }, {
-    "url": "assets/index-DpS5PFsM.css",
+    "url": "assets/index-Cc5bZIp2.css",
     "revision": null
   }, {
-    "url": "assets/firebase-DgWpj8IQ.js",
+    "url": "assets/firebase-dloibCF7.js",
     "revision": null
   }, {
-    "url": "assets/esm-opvDSZK_.js",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/icons8-sms-48_fb7afaf6.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261215-161946_1ddc8135.png",
+    "url": "assets/esm-D-i0XGq_.js",
     "revision": null
   }, {
     "url": "apple-touch-icon.png",
@@ -141,30 +135,12 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "ffcdfc82aec0fcc4939075fa00537840"
   }, {
     "url": "robots.txt",
-    "revision": "f71d20196d4caf35b6a670db8c70b03d"
+    "revision": "5e0bd1c281a62a380d7a948085bfe2d1"
   }, {
     "url": "manifest.webmanifest",
     "revision": "27537ef10e79a89e1d24076085e39bf1"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html")));
-  workbox.registerRoute(/^https:\/\/fonts\.googleapis\.com\/.*/i, new workbox.CacheFirst({
-    "cacheName": "google-fonts-cache",
-    plugins: [new workbox.ExpirationPlugin({
-      maxEntries: 10,
-      maxAgeSeconds: 31536000
-    }), new workbox.CacheableResponsePlugin({
-      statuses: [0, 200]
-    })]
-  }), 'GET');
-  workbox.registerRoute(/^https:\/\/fonts\.gstatic\.com\/.*/i, new workbox.CacheFirst({
-    "cacheName": "gstatic-fonts-cache",
-    plugins: [new workbox.ExpirationPlugin({
-      maxEntries: 10,
-      maxAgeSeconds: 31536000
-    }), new workbox.CacheableResponsePlugin({
-      statuses: [0, 200]
-    })]
-  }), 'GET');
 
 }));
