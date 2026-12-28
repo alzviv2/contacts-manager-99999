@@ -20,10 +20,10 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
-        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"contacts-manager-f46e9\"")
-        buildConfigField("String", "FIRESTORE_DATABASE_ID", "\"ai-studio-a633993a-aa9d-4bdf-8dfa-18928b8b4a87\"")
-        buildConfigField("String", "WEB_CLIENT_ID", "\"447129594301-179d2e2gjg94sqmftd04tmrrpuu325fr.apps.googleusercontent.com\"")
-        buildConfigField("String", "CLOUD_APP_URL", "\"https://ais-pre-augrjz64wb24o22lrij33q-723169500791.europe-west3.run.app\"")
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"project-a3c2c595-3db7-415a-ac8\"")
+        buildConfigField("String", "FIRESTORE_DATABASE_ID", "\"ai-studio-contactsmanager2-f5b37a25-8a84-43f4-b7d2-83d1f9b5668d\"")
+        buildConfigField("String", "WEB_CLIENT_ID", "\"551232159671-1c2rk7u43vsot9u5nheml20mf2aqteri.apps.googleusercontent.com\"")
+        buildConfigField("String", "CLOUD_APP_URL", "\"https://ais-pre-nivxabzycvfvtrjmxqjghk-1001379876349.europe-west2.run.app\"")
     }
 
     buildTypes {

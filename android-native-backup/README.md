@@ -2,13 +2,13 @@
 
 ## إعدادات Firebase المشتركة مع موقع الإدارة
 التطبيق مهيأ للاتصال بنفس مشروع Firebase وقاعدة Cloud Firestore التي يستخدمها موقع الإدارة:
-- **Project ID**: `contacts-manager-f46e9`
-- **Firestore Database ID**: `ai-studio-a633993a-aa9d-4bdf-8dfa-18928b8b4a87`
+- **Project ID**: `project-a3c2c595-3db7-415a-ac8`
+- **Firestore Database ID**: `ai-studio-contactsmanager2-f5b37a25-8a84-43f4-b7d2-83d1f9b5668d`
 - **Application ID (Package Name)**: `com.contacts.manager`
-- **Web Client ID**: `447129594301-179d2e2gjg94sqmftd04tmrrpuu325fr.apps.googleusercontent.com`
+- **Web Client ID**: `551232159671-1c2rk7u43vsot9u5nheml20mf2aqteri.apps.googleusercontent.com`
 
 ## خطوات الربط والبناء المحلي (Android Studio / Gradle)
-1. افتح لوحة تحكم Firebase للمشروع `contacts-manager-f46e9` → **Project Settings** → **Your apps**.
+1. افتح لوحة تحكم Firebase للمشروع `project-a3c2c595-3db7-415a-ac8` → **Project Settings** → **Your apps**.
 2. تأكد من تسجيل تطبيق Android بمعرّف الحزمة **`com.contacts.manager`** وأضف بصمة **SHA-1** الخاصة بشهادة التوقيع (`./gradlew signingReport`).
 3. نزّل ملف `google-services.json` الخاص بالحزمة `com.contacts.manager` وضعه في المسار:
    `android/app/google-services.json`

@@ -68,7 +68,7 @@ class FirebaseSyncRepository(private val context: Context) {
 
     companion object {
         private const val TAG = "ContactsSyncRepo"
-        private const val SUPER_ADMIN_EMAIL = "w713330880@gmail.com"
+        private const val SUPER_ADMIN_EMAIL = "ww713330880@gmail.com"
     }
 
     fun isOnline(): Boolean {

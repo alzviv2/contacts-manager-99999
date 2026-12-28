@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import type * as XLSXTypes from 'xlsx';
 import {
   DJIBOUTI_DISTRICTS,
   DJIBOUTI_GOVERNORATES,
@@ -694,7 +694,8 @@ export function buildCsvString(contacts: Contact[]): string {
   return '\uFEFF' + [headers.map(escapeCsvCell).join(','), ...rows.map((r) => r.join(','))].join('\r\n');
 }
 
-export function buildXlsxWorkbook(contacts: Contact[]): XLSX.WorkBook {
+export async function buildXlsxWorkbook(contacts: Contact[]): Promise<XLSXTypes.WorkBook> {
+  const XLSX = await import('xlsx');
   const hasCustom = contacts.some((c) => (c.customFields?.length || 0) > 0);
   const headers = hasCustom
     ? [...UNIFIED_EXPORT_HEADERS, 'الحقول الإضافية']
@@ -770,7 +771,8 @@ export async function exportContacts(
     return;
   }
 
-  const wb = buildXlsxWorkbook(contacts);
+  const XLSX = await import('xlsx');
+  const wb = await buildXlsxWorkbook(contacts);
   XLSX.writeFile(wb, `${safeName}_${dateStamp}.xlsx`);
 }
 

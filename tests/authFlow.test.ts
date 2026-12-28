@@ -15,7 +15,7 @@ import {
 // 1. Email normalization removes invisible directional characters & normalizes case/whitespace
 {
   assert.equal(normalizeAuthEmail(' \u200FAdmin.User@Gmail.COM\u200E '), 'admin.user@gmail.com');
-  assert.equal(isValidAuthEmailFormat('w713330880@gmail.com'), true);
+  assert.equal(isValidAuthEmailFormat('ww713330880@gmail.com'), true);
   assert.equal(isValidAuthEmailFormat(' \u202Auser@domain.co\u202C '), true);
   assert.equal(isValidAuthEmailFormat('invalid-email'), false);
   assert.equal(isValidAuthEmailFormat('user@localhost'), false);

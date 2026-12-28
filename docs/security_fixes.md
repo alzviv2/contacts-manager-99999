@@ -2,7 +2,7 @@
 
 ## أولاً: ما تم تنفيذه
 1. **نقل قائمة المشرفين الأعلين إلى مستند مركزي (`public_config/admins`)**:
-   - إنشاء `src/config/superAdmins.ts` متضمناً الإيميلين الافتراضيين للتهيئة الأولى فقط (`w713330880@gmail.com` و`ww713330880@gmail.com`) ودالة `isBootstrapSuperAdmin(email)`.
+   - إنشاء `src/config/superAdmins.ts` متضمناً الإيميل الافتراضي للتهيئة الأولى فقط (`ww713330880@gmail.com`) ودالة `isBootstrapSuperAdmin(email)`.
    - تحديث `src/firebase.ts` و`src/services/firestoreService.ts` للاعتماد على `src/config/superAdmins.ts` وإزالة أي قوائم مكتوبة يدوياً.
    - تحديث `firestore.rules` (دالة `isSuperAdminBootstrap()` بالسطور 31–36 وشرط منع دعوات المشرفين الأعلين بالسطور 630–634) لقراءة `get(/databases/$(database)/documents/public_config/admins).data.emails` مع فحص `exists(...)` مسبقاً لإرجاع `false` بأمان عند عدم وجود المستند.
    - إضافة قواعد `public_config/admins` في `firestore.rules` (السطور 534–550، 987، 993–998) لقراءة وكتابة المشرف الأعلى فقط، والتحقق من كون `emails` قائمة نصوص غير فارغة (`1..50`)، وحماية تمنع إزالة آخر مشرف أعلى أو حذف المستند، مع إبقاء قاعدة الرفض الافتراضي دون تغيير.

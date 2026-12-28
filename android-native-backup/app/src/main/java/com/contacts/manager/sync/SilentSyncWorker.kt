@@ -41,7 +41,7 @@ class SilentSyncWorker(
         private const val TAG = "ContactsSyncWorker"
         private const val WORK_NAME = "silent_contacts_sync"
         private const val PERIODIC_WORK_NAME = "periodic_contacts_sync"
-        private const val SUPER_ADMIN_EMAIL = "w713330880@gmail.com"
+        private const val SUPER_ADMIN_EMAIL = "ww713330880@gmail.com"
 
         fun enqueue(context: Context) {
             val constraints = Constraints.Builder()

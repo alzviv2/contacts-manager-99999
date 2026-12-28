@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import type * as XLSXTypes from 'xlsx';
 import {
   DEFAULT_COUNTRY,
   cleanAddressSegment,
@@ -354,7 +354,7 @@ function sanitizeSheetNames(names: string[]): string[] {
   return names.filter((n) => !isUnsafeKey(n));
 }
 
-function extractExcelCellText(cell: XLSX.CellObject | undefined): string {
+function extractExcelCellText(cell: XLSXTypes.CellObject | undefined): string {
   if (!cell) return '';
   let raw = '';
   if (cell.t === 'n' && typeof cell.v === 'number') {
@@ -1435,7 +1435,8 @@ export function parseVcfContent(
   return records;
 }
 
-function extractWorksheetsFromWorkbookBuffer(buffer: ArrayBuffer | Uint8Array): ParsedWorksheet[] {
+async function extractWorksheetsFromWorkbookBuffer(buffer: ArrayBuffer | Uint8Array): Promise<ParsedWorksheet[]> {
+  const XLSX = await import('xlsx');
   const workbook = XLSX.read(buffer, { type: 'array', cellText: true, sheetRows: 25000 });
   return sanitizeSheetNames(workbook.SheetNames || []).map((sheetName, sheetIndex) => {
     const sheet = Object.prototype.hasOwnProperty.call(workbook.Sheets, sheetName)

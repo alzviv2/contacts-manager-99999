@@ -134,29 +134,11 @@ import type {
   UserNotification,
   UserRole,
 } from './types/contact';
-import { AccountsModal } from './components/AccountsModal';
-import { AppUpdateAdminModal } from './components/AppUpdateAdminModal';
-import { AppUpdateNoticeModal } from './components/AppUpdateNoticeModal';
-import { AuditLogsModal } from './components/AuditLogsModal';
 import { AuthActionPage } from './components/AuthActionPage';
-import { BackupsModal } from './components/BackupsModal';
-import { ChangeRequestsModal } from './components/ChangeRequestsModal';
 import { ContactCard } from './components/ContactCard';
-import { ContactCardMenuModal } from './components/ContactCardMenuModal';
-import { ContactFormModal } from './components/ContactFormModal';
-import {
-  DuplicateAddressesModal,
-  type DuplicateAddressUndoEntry,
-} from './components/DuplicateAddressesModal';
+import type { DuplicateAddressUndoEntry } from './components/DuplicateAddressesModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { ExportModal } from './components/ExportModal';
-import {
-  FindReplaceModal,
-  type FindReplaceUndoEntry,
-} from './components/FindReplaceModal';
-import { ForgotPasswordModal } from './components/ForgotPasswordModal';
-import { GlobalDuplicatesModal } from './components/GlobalDuplicatesModal';
-import { ImportModal } from './components/ImportModal';
+import type { FindReplaceUndoEntry } from './components/FindReplaceModal';
 import { PressTooltipOverlay } from './components/PressTooltipOverlay';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import {
@@ -164,7 +146,52 @@ import {
   SavedAccountsGrid,
 } from './components/SavedAccountsView';
 import { SettingsGearButton } from './components/SettingsGearButton';
-import { TrashModal } from './components/TrashModal';
+
+const AccountsModal = React.lazy(() =>
+  import('./components/AccountsModal').then((m) => ({ default: m.AccountsModal }))
+);
+const AppUpdateAdminModal = React.lazy(() =>
+  import('./components/AppUpdateAdminModal').then((m) => ({ default: m.AppUpdateAdminModal }))
+);
+const AppUpdateNoticeModal = React.lazy(() =>
+  import('./components/AppUpdateNoticeModal').then((m) => ({ default: m.AppUpdateNoticeModal }))
+);
+const AuditLogsModal = React.lazy(() =>
+  import('./components/AuditLogsModal').then((m) => ({ default: m.AuditLogsModal }))
+);
+const BackupsModal = React.lazy(() =>
+  import('./components/BackupsModal').then((m) => ({ default: m.BackupsModal }))
+);
+const ChangeRequestsModal = React.lazy(() =>
+  import('./components/ChangeRequestsModal').then((m) => ({ default: m.ChangeRequestsModal }))
+);
+const ContactCardMenuModal = React.lazy(() =>
+  import('./components/ContactCardMenuModal').then((m) => ({ default: m.ContactCardMenuModal }))
+);
+const ContactFormModal = React.lazy(() =>
+  import('./components/ContactFormModal').then((m) => ({ default: m.ContactFormModal }))
+);
+const DuplicateAddressesModal = React.lazy(() =>
+  import('./components/DuplicateAddressesModal').then((m) => ({ default: m.DuplicateAddressesModal }))
+);
+const ExportModal = React.lazy(() =>
+  import('./components/ExportModal').then((m) => ({ default: m.ExportModal }))
+);
+const FindReplaceModal = React.lazy(() =>
+  import('./components/FindReplaceModal').then((m) => ({ default: m.FindReplaceModal }))
+);
+const ForgotPasswordModal = React.lazy(() =>
+  import('./components/ForgotPasswordModal').then((m) => ({ default: m.ForgotPasswordModal }))
+);
+const GlobalDuplicatesModal = React.lazy(() =>
+  import('./components/GlobalDuplicatesModal').then((m) => ({ default: m.GlobalDuplicatesModal }))
+);
+const ImportModal = React.lazy(() =>
+  import('./components/ImportModal').then((m) => ({ default: m.ImportModal }))
+);
+const TrashModal = React.lazy(() =>
+  import('./components/TrashModal').then((m) => ({ default: m.TrashModal }))
+);
 import {
   listSavedAccounts,
   removeSavedAccountFromDevice,
@@ -2096,15 +2123,17 @@ function ContactsDirectoryApp() {
           onEmailVerifiedSuccess={handleAuthActionEmailVerified}
         />
         {showForgotPasswordModal && (
-          <ForgotPasswordModal
-            initialEmail={forgotEmailPrefill}
-            cooldown={resetCooldown}
-            sending={sendingReset}
-            error={forgotError}
-            success={forgotSuccess}
-            onSubmit={handlePasswordResetSubmit}
-            onClose={() => setShowForgotPasswordModal(false)}
-          />
+          <React.Suspense fallback={null}>
+            <ForgotPasswordModal
+              initialEmail={forgotEmailPrefill}
+              cooldown={resetCooldown}
+              sending={sendingReset}
+              error={forgotError}
+              success={forgotSuccess}
+              onSubmit={handlePasswordResetSubmit}
+              onClose={() => setShowForgotPasswordModal(false)}
+            />
+          </React.Suspense>
         )}
       </>
     );
@@ -3228,6 +3257,7 @@ function ContactsDirectoryApp() {
         </div>
       )}
 
+      <React.Suspense fallback={null}>
       {/* Interactive Contact Card Tap Menu */}
       {menuContact && (
         <ContactCardMenuModal
@@ -3524,6 +3554,7 @@ function ContactsDirectoryApp() {
           }}
         />
       )}
+      </React.Suspense>
 
       {/* Split Appearance Modal: Dedicated Panel per Toolbar Button (Font Size / Card Size / Themes & Styles) */}
       {showDisplaySizeModal && (
@@ -5334,15 +5365,17 @@ function ContactsDirectoryApp() {
       )}
 
       {showForgotPasswordModal && (
-        <ForgotPasswordModal
-          initialEmail={forgotEmailPrefill}
-          cooldown={resetCooldown}
-          sending={sendingReset}
-          error={forgotError}
-          success={forgotSuccess}
-          onSubmit={handlePasswordResetSubmit}
-          onClose={() => setShowForgotPasswordModal(false)}
-        />
+        <React.Suspense fallback={null}>
+          <ForgotPasswordModal
+            initialEmail={forgotEmailPrefill}
+            cooldown={resetCooldown}
+            sending={sendingReset}
+            error={forgotError}
+            success={forgotSuccess}
+            onSubmit={handlePasswordResetSubmit}
+            onClose={() => setShowForgotPasswordModal(false)}
+          />
+        </React.Suspense>
       )}
     </div>
   );

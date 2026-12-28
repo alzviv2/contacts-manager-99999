@@ -65,6 +65,7 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          navigateFallbackDenylist: [/^\/api\//, /^\/__\//, /^\/__cookie_check/],
         },
         devOptions: {
           enabled: false,
@@ -168,9 +169,13 @@ export default defineConfig(() => {
       },
     },
     server: {
+      allowedHosts: ['.run.app', 'localhost', '127.0.0.1'],
       hmr: false,
       ws: false as const,
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+    },
+    preview: {
+      allowedHosts: ['.run.app', 'localhost', '127.0.0.1'],
     },
   };
 });

@@ -4,7 +4,6 @@
  * Do not add runtime business logic here.
  */
 export const DEFAULT_SUPER_ADMIN_EMAILS: readonly string[] = [
-  'w713330880@gmail.com',
   'ww713330880@gmail.com',
 ];
 
