@@ -9,8 +9,6 @@ export default [
       'dist/**/*',
       'dev-dist/**/*',
       'public/**/*',
-      'android/**/*',
-      'android-native-backup/**/*',
       'node_modules/**/*',
       '.aistudio/**/*',
     ],

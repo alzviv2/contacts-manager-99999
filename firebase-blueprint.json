@@ -1,0 +1,270 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "User Account",
+      "description": "Authenticated user profile with role and active flag.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "username": { "type": "string", "maxLength": 30 },
+        "role": { "type": "string", "enum": ["user", "admin", "super_admin"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "AccountInvite": {
+      "title": "Account Invite",
+      "description": "Pre-authorized account invitation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["user", "admin", "super_admin"] },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "displayName", "role", "active", "createdBy", "createdAt"]
+    },
+    "UsernameReservation": {
+      "title": "Username Reservation",
+      "description": "Unique lowercase username reservation mapped to a UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "createdAt"]
+    },
+    "Contact": {
+      "title": "Contact",
+      "description": "Directory contact entry with Yemen address hierarchy and phone numbers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "batchNumber": { "type": "string", "maxLength": 64 },
+        "country": { "type": "string", "maxLength": 100 },
+        "governorate": { "type": "string", "maxLength": 100 },
+        "district": { "type": "string", "maxLength": 120 },
+        "subDistrict": { "type": "string", "maxLength": 120 },
+        "village": { "type": "string", "maxLength": 120 },
+        "street": { "type": "string", "maxLength": 240 },
+        "block": { "type": "string", "maxLength": 120 },
+        "phones": { "type": "array" },
+        "normalizedPhones": { "type": "array" },
+        "version": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "phones", "normalizedPhones", "version", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "TrashContact": {
+      "title": "Trash Contact",
+      "description": "Soft-deleted contact archived in trash.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deletedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "deletedBy", "deletedByName", "deletedAt"]
+    },
+    "DistrictEntry": {
+      "title": "District Entry",
+      "description": "Custom governorate or district catalog entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "country": { "type": "string", "maxLength": 100 },
+        "governorate": { "type": "string", "maxLength": 100 },
+        "name": { "type": "string", "maxLength": 120 },
+        "entryType": { "type": "string", "enum": ["district", "governorate"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "governorate", "name", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ChangeRequest": {
+      "title": "Change Request",
+      "description": "Proposed contact create, update, or delete awaiting admin review.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "requestType": { "type": "string", "enum": ["create", "update", "delete"] },
+        "targetContactId": { "type": "string", "maxLength": 128 },
+        "requesterUid": { "type": "string", "maxLength": 128 },
+        "requesterName": { "type": "string", "maxLength": 120 },
+        "requesterEmail": { "type": "string", "maxLength": 254 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "requestType", "requesterUid", "requesterName", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "Audit Log",
+      "description": "Immutable operational audit entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 64 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "actorRole": { "type": "string", "enum": ["user", "admin", "super_admin"] },
+        "details": { "type": "string", "maxLength": 2000 },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "action", "actorUid", "actorName", "actorRole", "details", "timestamp"]
+    },
+    "UserNotification": {
+      "title": "User Notification",
+      "description": "Per-user notification about change request decisions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "requestId": { "type": "string", "maxLength": 128 },
+        "decision": { "type": "string", "enum": ["approved", "rejected"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "requestId", "decision", "read", "createdAt"]
+    },
+    "BackupMetadata": {
+      "title": "Backup Metadata",
+      "description": "Metadata describing a chunked Firestore backup.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "kind": { "type": "string", "enum": ["manual", "auto"] },
+        "contactCount": { "type": "number" },
+        "chunkCount": { "type": "number" },
+        "sizeBytes": { "type": "number" },
+        "checksum": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "kind", "contactCount", "chunkCount", "createdBy", "createdAt"]
+    },
+    "BackupChunk": {
+      "title": "Backup Chunk",
+      "description": "Ordered slice of contacts inside a backup.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "index": { "type": "number" },
+        "contacts": { "type": "array" }
+      },
+      "required": ["id", "index", "contacts"]
+    },
+    "PermissionPolicy": {
+      "title": "Permission Policy",
+      "description": "Dynamic role or user permission allowlist.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "targetType": { "type": "string", "enum": ["role", "user"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "allowedKeys": { "type": "array" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetType", "targetId", "allowedKeys", "updatedBy", "updatedAt"]
+    },
+    "AppSetting": {
+      "title": "App Setting",
+      "description": "Application setting document such as backup schedule or update metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id"]
+    },
+    "SyncMeta": {
+      "title": "Sync Metadata",
+      "description": "Lightweight timestamp marker for incremental sync.",
+      "type": "object",
+      "properties": {
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User profile and RBAC role documents."
+    },
+    "/account_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AccountInvite" },
+      "description": "Admin-created email invitations."
+    },
+    "/usernames/{usernameKey}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Unique username reservations."
+    },
+    "/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/Contact" },
+      "description": "Master directory contacts."
+    },
+    "/trash/{trashId}": {
+      "schema": { "$ref": "#/entities/TrashContact" },
+      "description": "Soft-deleted contacts."
+    },
+    "/districts/{districtId}": {
+      "schema": { "$ref": "#/entities/DistrictEntry" },
+      "description": "Custom governorates and districts."
+    },
+    "/change_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/ChangeRequest" },
+      "description": "User and visitor change requests."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Operational audit logs."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "User decision notifications."
+    },
+    "/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupMetadata" },
+      "description": "Cloud backup metadata."
+    },
+    "/backups/{backupId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/BackupChunk" },
+      "description": "Cloud backup data chunks."
+    },
+    "/permission_policies/{policyId}": {
+      "schema": { "$ref": "#/entities/PermissionPolicy" },
+      "description": "Role and per-user permission overrides."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSetting" },
+      "description": "Application settings (backup_schedule, app_update)."
+    },
+    "/meta/{metaId}": {
+      "schema": { "$ref": "#/entities/SyncMeta" },
+      "description": "Incremental sync timestamps for contacts and geo."
+    }
+  }
+}

@@ -22,12 +22,12 @@ import {
 import {
   applyAuthPersistence,
   auth,
-  CLOUD_APP_URL,
   FIRESTORE_QUOTA_ERROR_AR,
   formatFirestoreErrorMessage,
   googleProvider,
   isFirestoreOfflineError,
   isFirestoreQuotaError,
+  OFFICIAL_APP_URL,
   testConnection,
 } from './firebase';
 import {
@@ -56,12 +56,14 @@ import {
   subscribePermissionPoliciesForUser,
   subscribeUserNotificationsLive,
 } from './services/firestoreService';
+import firebaseConfig from '../firebase-applet-config.json';
 import {
   formatProfileLoadError,
   isCredentialRejectionError,
   isValidAuthEmailFormat,
   mapFirebaseAuthError,
   normalizeAuthEmail,
+  parseAuthActionLocation,
   validatePasswordInput,
   validateUsernameFormat,
 } from './services/authHelpers';
@@ -70,14 +72,12 @@ import {
   cacheSessionAccount,
   clearUserSessionCache,
   ensureLocalDatabaseReady,
-  exportLocalSnapshotBundleFile,
   getAllCachedChangeRequests,
   getAllCachedContacts,
   getAllCachedDistricts,
   getCachedSessionAccount,
   logTechnicalErrorSilently,
 } from './services/offlineDb';
-import { isNativeSqliteRuntime } from './services/storageAdapter';
 import {
   buildContactSearchIndex,
   normalizeBatchNumber,
@@ -95,7 +95,10 @@ import {
   scanContactsForFindReplace,
 } from './services/findReplace';
 import {
-  canManageAppUpdates,
+  canDirectWriteContact,
+  canReviewChangeRequests,
+} from './services/changeRequestPolicy';
+import {
   clearDismissedUpdateVersionCode,
   evaluateAppUpdate,
   getDismissedUpdateVersionCode,
@@ -104,7 +107,6 @@ import {
   WEB_APP_VERSION_CODE,
   WEB_APP_VERSION_NAME,
 } from './services/appUpdatePolicy';
-import { cancelAndCleanupApkUpdate } from './services/apkUpdater';
 import {
   PERMISSION_SECTION_TITLES,
   PermissionService,
@@ -122,7 +124,6 @@ import {
 } from './services/themeEngine';
 import type {
   AppUpdateConfig,
-  AppUpdateEvaluation,
   ChangeRequest,
   Contact,
   ContactCustomField,
@@ -145,6 +146,7 @@ import {
   SavedAccountPasswordPrompt,
   SavedAccountsGrid,
 } from './components/SavedAccountsView';
+import { SettingsBackButton } from './components/SettingsBackButton';
 import { SettingsGearButton } from './components/SettingsGearButton';
 
 const AccountsModal = React.lazy(() =>
@@ -193,10 +195,13 @@ const TrashModal = React.lazy(() =>
   import('./components/TrashModal').then((m) => ({ default: m.TrashModal }))
 );
 import {
+  checkSavedAccountIdleStatus,
   listSavedAccounts,
+  markSavedAccountSessionExpired,
   removeSavedAccountFromDevice,
   saveAuthenticatedAccountToDevice,
   signInWithSavedAccountOnDevice,
+  touchSavedAccountActivity,
   type PublicSavedAccount,
 } from './services/savedAccounts';
 import { CardDensitySwitcher } from './components/CardDensitySwitcher';
@@ -213,6 +218,32 @@ import {
   updateSearchPlaceholder,
 } from './utils/displayPrefs';
 import { copyTextToClipboard } from './utils/browserHelpers';
+
+type SettingsNavKind =
+  | 'gear'
+  | 'export'
+  | 'change_requests'
+  | 'import'
+  | 'trash'
+  | 'audit_logs'
+  | 'duplicate_addresses'
+  | 'global_duplicates'
+  | 'find_replace'
+  | 'accounts'
+  | 'backups'
+  | 'app_updates'
+  | 'switch_account';
+
+type SettingsNavEntry = {
+  kind: SettingsNavKind;
+  gearScrollTop?: number;
+  gearSearchQuery?: string;
+  gearShowInlineReplace?: boolean;
+  gearShowReplaceAllConfirm?: boolean;
+  gearShowDuplicateGroupsOnly?: boolean;
+  authViewMode?: 'auto' | 'form' | 'password_only';
+  passwordPromptAccount?: PublicSavedAccount | null;
+};
 
 function ContactsDirectoryApp() {
   const [authReady, setAuthReady] = useState(false);
@@ -239,32 +270,98 @@ function ContactsDirectoryApp() {
   const [authActionParams, setAuthActionParams] = useState<{
     mode: string;
     oobCode: string;
+    apiKey?: string;
+    continueUrl?: string;
+    apiKeyMismatch?: boolean;
+    passwordResetCompleted?: boolean;
+    appOpenFailed?: boolean;
   } | null>(() => {
     if (typeof window === 'undefined') return null;
-    const cleanPath = window.location.pathname.replace(/\/+$/, '');
-    if (cleanPath === '/auth-action') {
-      const sp = new URLSearchParams(window.location.search);
+    const parsed = parseAuthActionLocation(
+      window.location.pathname,
+      window.location.search,
+      window.location.hash,
+      firebaseConfig.apiKey
+    );
+    if (parsed.isAuthActionPath) {
       return {
-        mode: sp.get('mode') || '',
-        oobCode: sp.get('oobCode') || '',
+        mode: parsed.mode,
+        oobCode: parsed.oobCode,
+        apiKey: parsed.apiKey,
+        continueUrl: parsed.continueUrl,
+        apiKeyMismatch: parsed.apiKeyMismatch,
+        passwordResetCompleted: parsed.passwordResetCompleted,
+        appOpenFailed: parsed.appOpenFailed,
       };
     }
     return null;
   });
+  const pendingEmailVerifiedReturnRef = useRef<boolean>((() => {
+    if (typeof window === 'undefined') return false;
+    const sp = new URLSearchParams(window.location.search);
+    return sp.get('emailVerified') === '1';
+  })());
+  const authActionVerifySucceededRef = useRef<boolean>(false);
   const [registerName, setRegisterName] = useState('');
   const [registerEmail, setRegisterEmail] = useState('');
   const [registerPassword, setRegisterPassword] = useState('');
   const [registerConfirm, setRegisterConfirm] = useState('');
   const [showRegisterPassword, setShowRegisterPassword] = useState(false);
   const [registering, setRegistering] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMeState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('auth_remember_me') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const rememberMeRef = useRef<boolean>(rememberMe);
+  const setRememberMe = useCallback((value: boolean) => {
+    rememberMeRef.current = value;
+    setRememberMeState(value);
+    try {
+      localStorage.setItem('auth_remember_me', value ? 'true' : 'false');
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
   const [showVerificationScreen, setShowVerificationScreen] = useState(false);
   const [verifyCooldown, setVerifyCooldown] = useState(0);
   const [emailVerifiedState, setEmailVerifiedState] = useState(false);
   const [sendingVerification, setSendingVerification] = useState(false);
   const [refreshingAccount, setRefreshingAccount] = useState(false);
+  const [loadingProfile, setLoadingProfile] = useState(false);
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [cooldownUntil, setCooldownUntil] = useState(0);
+  const verifyPollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const authSeqRef = useRef(0);
+  const prevAuthUidRef = useRef<string | null>(null);
+  const explicitLoginUidRef = useRef<string | null>(null);
+  const lastActivityWriteRef = useRef<number>(0);
+  const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
+  const isSwitchingAccountRef = useRef(false);
+  const switchOriginUidRef = useRef<string | null>(null);
+  const settingsScrollRef = useRef<HTMLDivElement | null>(null);
+  const settingsStackRef = useRef<SettingsNavEntry[]>([]);
+  const settingsCurrentRef = useRef<SettingsNavEntry | null>(null);
+  const settingsHistoryDepthRef = useRef(0);
+  const [hasSettingsBack, setHasSettingsBack] = useState(false);
+
+  const setSwitchingAccountMode = useCallback(
+    (active: boolean, originUid: string | null = null) => {
+      isSwitchingAccountRef.current = active;
+      switchOriginUidRef.current = active ? originUid : null;
+      setIsSwitchingAccount(active);
+    },
+    []
+  );
+
+  const stopEmailVerificationPolling = useCallback(() => {
+    if (verifyPollTimerRef.current) {
+      clearInterval(verifyPollTimerRef.current);
+      verifyPollTimerRef.current = null;
+    }
+  }, []);
 
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [customDistricts, setCustomDistricts] = useState<DistrictEntry[]>([]);
@@ -360,7 +457,7 @@ function ContactsDirectoryApp() {
   }, [settingsSearchQuery, inlineReplaceText, inlineFindScope, showInlineReplace]);
 
   useEffect(() => {
-    if (!showAllMenuModal) {
+    if (!showAllMenuModal && !settingsCurrentRef.current) {
       setSettingsSearchQuery('');
       setShowInlineReplace(false);
       setShowReplaceAllConfirm(false);
@@ -471,8 +568,213 @@ function ContactsDirectoryApp() {
   >(() => getDismissedUpdateVersionCode());
   const [showAppUpdateNoticeModal, setShowAppUpdateNoticeModal] = useState(false);
   const [showAppUpdateAdminModal, setShowAppUpdateAdminModal] = useState(false);
-  const [testAppUpdateConfig, setTestAppUpdateConfig] = useState<AppUpdateConfig | null>(null);
   const [checkingAppUpdate, setCheckingAppUpdate] = useState(false);
+
+  const closeAllSettingsSubModals = useCallback(() => {
+    setShowExportModal(false);
+    setSingleExportContact(null);
+    setShowChangeRequestsModal(false);
+    setShowImportModal(false);
+    setShowTrashModal(false);
+    setShowAuditModal(false);
+    setShowDuplicateAddressesModal(false);
+    setShowGlobalDuplicatesModal(false);
+    setShowFindReplaceModal(false);
+    setShowAccountsModal(false);
+    setShowBackupsModal(false);
+    setShowAppUpdateAdminModal(false);
+  }, []);
+
+  const clearSettingsNav = useCallback(
+    (unwindHistory: boolean) => {
+      settingsStackRef.current = [];
+      settingsCurrentRef.current = null;
+      setHasSettingsBack(false);
+      setSwitchingAccountMode(false, null);
+      if (unwindHistory && typeof window !== 'undefined' && settingsHistoryDepthRef.current > 0) {
+        const depth = settingsHistoryDepthRef.current;
+        settingsHistoryDepthRef.current = 0;
+        window.history.go(-depth);
+      }
+    },
+    [setSwitchingAccountMode]
+  );
+
+  const restoreSettingsEntry = useCallback(
+    (entry: SettingsNavEntry) => {
+      closeAllSettingsSubModals();
+      if (entry.kind === 'gear') {
+        const isBottom = settingsStackRef.current.length === 0;
+        settingsCurrentRef.current = isBottom ? null : entry;
+        setSwitchingAccountMode(false, null);
+        setShowAuthModal(false);
+        setSettingsSearchQuery(entry.gearSearchQuery ?? '');
+        setShowInlineReplace(Boolean(entry.gearShowInlineReplace));
+        setShowReplaceAllConfirm(Boolean(entry.gearShowReplaceAllConfirm));
+        setShowDuplicateGroupsOnly(Boolean(entry.gearShowDuplicateGroupsOnly));
+        setShowAllMenuModal(true);
+        const savedScroll = entry.gearScrollTop ?? 0;
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            if (settingsScrollRef.current) {
+              settingsScrollRef.current.scrollTop = savedScroll;
+            }
+          });
+        });
+        return;
+      }
+
+      settingsCurrentRef.current = entry;
+      setShowAllMenuModal(false);
+      if (entry.kind === 'switch_account') {
+        setAuthError('');
+        setAuthSuccess('');
+        setAuthModalReason('');
+        setLoginPassword('');
+        setAuthViewMode(entry.authViewMode ?? 'auto');
+        setPasswordPromptAccount(entry.passwordPromptAccount ?? null);
+        setShowAuthModal(true);
+        return;
+      }
+
+      setSwitchingAccountMode(false, null);
+      setShowAuthModal(false);
+      switch (entry.kind) {
+        case 'export':
+          setShowExportModal(true);
+          break;
+        case 'change_requests':
+          setShowChangeRequestsModal(true);
+          break;
+        case 'import':
+          setShowImportModal(true);
+          break;
+        case 'trash':
+          setShowTrashModal(true);
+          break;
+        case 'audit_logs':
+          setShowAuditModal(true);
+          break;
+        case 'duplicate_addresses':
+          setShowDuplicateAddressesModal(true);
+          break;
+        case 'global_duplicates':
+          setShowGlobalDuplicatesModal(true);
+          break;
+        case 'find_replace':
+          setShowFindReplaceModal(true);
+          break;
+        case 'accounts':
+          setShowAccountsModal(true);
+          break;
+        case 'backups':
+          setShowBackupsModal(true);
+          break;
+        case 'app_updates':
+          setShowAppUpdateAdminModal(true);
+          break;
+      }
+    },
+    [closeAllSettingsSubModals, setSwitchingAccountMode]
+  );
+
+  const openSettingsSubPage = useCallback(
+    (target: SettingsNavEntry, openAction?: () => void) => {
+      let snapshot: SettingsNavEntry | null = null;
+      if (showAllMenuModal) {
+        snapshot = {
+          kind: 'gear',
+          gearScrollTop: settingsScrollRef.current?.scrollTop ?? 0,
+          gearSearchQuery: settingsSearchQuery,
+          gearShowInlineReplace: showInlineReplace,
+          gearShowReplaceAllConfirm: showReplaceAllConfirm,
+          gearShowDuplicateGroupsOnly: showDuplicateGroupsOnly,
+        };
+      } else if (settingsCurrentRef.current) {
+        snapshot = {
+          ...settingsCurrentRef.current,
+          ...(settingsCurrentRef.current.kind === 'switch_account'
+            ? { authViewMode, passwordPromptAccount }
+            : {}),
+        };
+      }
+
+      if (snapshot) {
+        settingsStackRef.current.push(snapshot);
+      }
+      settingsCurrentRef.current = target;
+      setHasSettingsBack(settingsStackRef.current.length > 0);
+
+      if (typeof window !== 'undefined' && window.history?.pushState) {
+        const nextDepth = settingsHistoryDepthRef.current + 1;
+        settingsHistoryDepthRef.current = nextDepth;
+        const prevState =
+          window.history.state && typeof window.history.state === 'object'
+            ? window.history.state
+            : {};
+        window.history.pushState({ ...prevState, __settingsNavDepth: nextDepth }, '');
+      }
+
+      if (target.kind !== 'switch_account') {
+        closeAllSettingsSubModals();
+        setSwitchingAccountMode(false, null);
+      }
+      setShowAllMenuModal(false);
+      openAction?.();
+    },
+    [
+      authViewMode,
+      closeAllSettingsSubModals,
+      passwordPromptAccount,
+      setSwitchingAccountMode,
+      settingsSearchQuery,
+      showAllMenuModal,
+      showDuplicateGroupsOnly,
+      showInlineReplace,
+      showReplaceAllConfirm,
+    ]
+  );
+
+  const popSettingsNav = useCallback((): boolean => {
+    if (settingsStackRef.current.length === 0) return false;
+    const prev = settingsStackRef.current.pop()!;
+    setHasSettingsBack(settingsStackRef.current.length > 0);
+    restoreSettingsEntry(prev);
+    return true;
+  }, [restoreSettingsEntry]);
+
+  const goBackInSettings = useCallback(() => {
+    if (settingsStackRef.current.length === 0) return;
+    if (typeof window !== 'undefined' && settingsHistoryDepthRef.current > 0) {
+      window.history.back();
+      return;
+    }
+    popSettingsNav();
+  }, [popSettingsNav]);
+
+  const closeSettingsCompletely = useCallback(() => {
+    closeAllSettingsSubModals();
+    setShowAllMenuModal(false);
+    if (isSwitchingAccountRef.current) {
+      setShowAuthModal(false);
+    }
+    clearSettingsNav(true);
+  }, [clearSettingsNav, closeAllSettingsSubModals]);
+
+  const handleOpenSwitchAccount = useCallback(() => {
+    const originUid = account?.uid ?? auth.currentUser?.uid ?? null;
+    setSwitchingAccountMode(true, originUid);
+    openSettingsSubPage({ kind: 'switch_account', authViewMode: 'auto', passwordPromptAccount: null }, () => {
+      setAuthError('');
+      setAuthSuccess('');
+      setAuthModalReason('');
+      setLoginPassword('');
+      setPasswordPromptAccount(null);
+      setAuthViewMode('auto');
+      setShowVerificationScreen(false);
+      setShowAuthModal(true);
+    });
+  }, [account?.uid, openSettingsSubPage, setSwitchingAccountMode]);
 
   const appUpdateEval = useMemo(
     () =>
@@ -483,22 +785,6 @@ function ContactsDirectoryApp() {
       ),
     [appUpdateConfig, dismissedUpdateVersionCode]
   );
-
-  const testAppUpdateEval = useMemo<AppUpdateEvaluation | null>(() => {
-    if (!testAppUpdateConfig) return null;
-    const isMandatory =
-      testAppUpdateConfig.updateType === 'mandatory' ||
-      WEB_APP_VERSION_CODE < testAppUpdateConfig.minSupportedVersionCode;
-    return {
-      hasUpdate: true,
-      isMandatory,
-      isDismissed: false,
-      shouldShowNotice: true,
-      reason: isMandatory
-        ? `يتوفر تحديث إلزامي إلى الإصدار ${testAppUpdateConfig.versionName} (بناء ${testAppUpdateConfig.versionCode}).`
-        : `يتوفر إصدار جديد ${testAppUpdateConfig.versionName} (بناء ${testAppUpdateConfig.versionCode}).`,
-    };
-  }, [testAppUpdateConfig]);
 
   // Bulk Delete Confirmation / Request Modals
   const [pendingBulkDeleteTargets, setPendingBulkDeleteTargets] = useState<Contact[] | null>(null);
@@ -520,11 +806,15 @@ function ContactsDirectoryApp() {
     }
   }, [fontSize]);
 
-  // Apply & persist display preferences + theme variables (always enforcing permanent counters)
+  // Apply theme CSS variables only when theme, fontSize, or cardDensity change
   useEffect(() => {
     applyThemeToDocument(prefs.theme, fontSize, prefs.cardDensity);
-    savePreferences({ ...prefs, fontSize });
     setActiveThemeGroup(getThemeGroupForTheme(prefs.theme));
+  }, [prefs.theme, fontSize, prefs.cardDensity]);
+
+  // Persist display preferences separately so filter/sort toggles do not re-apply DOM theme CSS variables
+  useEffect(() => {
+    savePreferences({ ...prefs, fontSize });
   }, [prefs, fontSize]);
 
   // Lock background page scroll whenever any modal/dialog is open (prevents double-scroll on mobile)
@@ -546,18 +836,9 @@ function ContactsDirectoryApp() {
       showChangeRequestsModal ||
       showAppUpdateNoticeModal ||
       showAppUpdateAdminModal ||
-      Boolean(testAppUpdateConfig) ||
       pendingBulkDeleteTargets ||
       pendingBulkDeleteRequestTargets
   );
-
-  useEffect(() => {
-    if (!testAppUpdateConfig) return;
-    if (!canManageAppUpdates(account?.role, account?.active)) {
-      setTestAppUpdateConfig(null);
-      void cancelAndCleanupApkUpdate();
-    }
-  }, [testAppUpdateConfig, account?.role, account?.active]);
 
   useEffect(() => {
     if (!hasAnyModalOpen) return;
@@ -621,9 +902,17 @@ function ContactsDirectoryApp() {
     }
 
     const unsubscribeAuth = onAuthStateChanged(auth, async (firebaseUser) => {
+      const seq = ++authSeqRef.current;
       if (!mounted) return;
       if (!firebaseUser) {
+        prevAuthUidRef.current = null;
+        explicitLoginUidRef.current = null;
+        stopEmailVerificationPolling();
+        PermissionService.replaceAllPolicies([]);
+        setLoadingProfile(false);
         setAccount(null);
+        setChangeRequests([]);
+        setNotifications([]);
         setEmailVerifiedState(false);
         setShowVerificationScreen(false);
         setAuthReady(true);
@@ -631,26 +920,105 @@ function ContactsDirectoryApp() {
         return;
       }
 
-      setEmailVerifiedState(firebaseUser.emailVerified);
+      const isExplicitFreshLogin = explicitLoginUidRef.current === firebaseUser.uid;
+      if (isExplicitFreshLogin) {
+        explicitLoginUidRef.current = null;
+      } else {
+        const idleStatus = await checkSavedAccountIdleStatus(firebaseUser.uid).catch(() => null);
+        if (!mounted || seq !== authSeqRef.current) return;
+        if (idleStatus?.idleExpired) {
+          stopEmailVerificationPolling();
+          PermissionService.replaceAllPolicies([]);
+          await clearUserSessionCache().catch(() => {});
+          await signOut(auth).catch(() => {});
+          const latestSaved = await listSavedAccounts().catch(() => []);
+          if (!mounted || seq !== authSeqRef.current) return;
+          setSavedAccounts(latestSaved);
+          prevAuthUidRef.current = null;
+          setAccount(null);
+          setChangeRequests([]);
+          setNotifications([]);
+          setTrashCount(0);
+          setSelectedIds(new Set());
+          setSelectionMode(false);
+          setEmailVerifiedState(false);
+          setShowVerificationScreen(false);
+          closeAllSettingsSubModals();
+          setShowAllMenuModal(false);
+          setAuthModalReason(
+            'انتهت جلسة هذا الحساب بعد 30 يوماً من عدم النشاط؛ يرجى تسجيل الدخول مجدداً.'
+          );
+          setAuthMode('login');
+          setAuthViewMode('auto');
+          setShowAuthModal(true);
+          setLoadingProfile(false);
+          setAuthReady(true);
+          setLoadingInitial(false);
+          return;
+        }
+      }
+
+      if (prevAuthUidRef.current && prevAuthUidRef.current !== firebaseUser.uid) {
+        // Switching to a different UID: strictly clear previous account state, cached data, policies, and open sub-modals
+        stopEmailVerificationPolling();
+        PermissionService.replaceAllPolicies([]);
+        void clearUserSessionCache().catch(() => {});
+        closeAllSettingsSubModals();
+        setShowAllMenuModal(false);
+        setAccount(null);
+        setChangeRequests([]);
+        setNotifications([]);
+        setTrashCount(0);
+        setSelectedIds(new Set());
+        setSelectionMode(false);
+        setUndoEntry(null);
+        setPendingBulkDeleteTargets(null);
+        setPendingBulkDeleteRequestTargets(null);
+        setEditingContact(null);
+        setMenuContact(null);
+        setSingleExportContact(null);
+      }
+      prevAuthUidRef.current = firebaseUser.uid;
+
+      let activeUser = firebaseUser;
+      setEmailVerifiedState(activeUser.emailVerified);
 
       if (navigator.onLine) {
+        setLoadingProfile(true);
         try {
+          if (!activeUser.emailVerified) {
+            await activeUser.reload().catch(() => {});
+            if (!mounted || seq !== authSeqRef.current) return;
+            if (auth.currentUser && auth.currentUser.uid === firebaseUser.uid) {
+              activeUser = auth.currentUser;
+            }
+          }
+          setEmailVerifiedState(activeUser.emailVerified);
+          if (activeUser.emailVerified) {
+            await activeUser.getIdToken(true).catch(() => {});
+            if (!mounted || seq !== authSeqRef.current) return;
+          }
           const resolved = await ensureUserAccount(
-            firebaseUser.uid,
-            firebaseUser.email || '',
-            firebaseUser.displayName || pendingRegisterNameRef.current || '',
+            activeUser.uid,
+            activeUser.email || '',
+            activeUser.displayName || pendingRegisterNameRef.current || '',
             pendingRegisterNameRef.current || undefined
           );
-          if (!mounted) return;
+          if (!mounted || seq !== authSeqRef.current) return;
           setAccount(resolved);
           await cacheSessionAccount(resolved);
-          void saveAuthenticatedAccountToDevice(firebaseUser, resolved).then(() =>
+          void saveAuthenticatedAccountToDevice(activeUser, resolved, {
+            rememberSession: isExplicitFreshLogin ? rememberMeRef.current : false,
+            preserveActivity: !isExplicitFreshLogin,
+            keepExistingSessionIfPresent: true,
+          }).then(() =>
             listSavedAccounts().then((list) => {
-              if (mounted) setSavedAccounts(list);
+              if (mounted && seq === authSeqRef.current) setSavedAccounts(list);
             })
           );
           setAuthError('');
         } catch (err) {
+          if (!mounted || seq !== authSeqRef.current) return;
           void logTechnicalErrorSilently('auth_resolve', err);
           const quotaExceeded = isFirestoreQuotaError(err);
           const offlineFallback = isFirestoreOfflineError(err);
@@ -659,27 +1027,33 @@ function ContactsDirectoryApp() {
           }
           if (quotaExceeded || offlineFallback) {
             const cached = await getCachedSessionAccount();
-            if (mounted && cached && cached.uid === firebaseUser.uid) {
+            if (mounted && seq === authSeqRef.current && cached && cached.uid === firebaseUser.uid) {
               setAccount(cached);
               setAuthError('');
+              setLoadingProfile(false);
               setAuthReady(true);
               setLoadingInitial(false);
               return;
             }
           }
-          if (mounted) {
+          if (mounted && seq === authSeqRef.current) {
             setAccount(null);
             setAuthError(formatProfileLoadError(err));
           }
+        } finally {
+          if (mounted && seq === authSeqRef.current) {
+            setLoadingProfile(false);
+          }
         }
       } else {
+        setLoadingProfile(false);
         const cached = await getCachedSessionAccount();
-        if (mounted && cached && cached.uid === firebaseUser.uid) {
+        if (mounted && seq === authSeqRef.current && cached && cached.uid === firebaseUser.uid) {
           setAccount(cached);
         }
       }
 
-      if (mounted) {
+      if (mounted && seq === authSeqRef.current) {
         setAuthReady(true);
         setLoadingInitial(false);
       }
@@ -687,16 +1061,15 @@ function ContactsDirectoryApp() {
 
     return () => {
       mounted = false;
+      stopEmailVerificationPolling();
       unsubscribeAuth();
       stopSync();
     };
-  }, []);
+  }, [stopEmailVerificationPolling]);
 
-  // Live incremental Firestore subscriptions via lightweight meta/contacts and meta/geo single-doc listeners
+  // Public read-only Firestore subscriptions for contacts directory & districts (allowed for Guests and signed-in users)
   useEffect(() => {
-    if (!authReady || !account || !account.active) return;
-    if (!auth.currentUser) return;
-    if (auth.currentUser.uid !== account.uid) return;
+    if (!authReady) return;
 
     const unsubContacts = subscribeContactsLive(
       (liveList) => {
@@ -723,6 +1096,18 @@ function ContactsDirectoryApp() {
         void logTechnicalErrorSilently('districts_meta_snapshot', err);
       }
     );
+
+    return () => {
+      unsubContacts();
+      unsubDistricts();
+    };
+  }, [authReady]);
+
+  // Authenticated-only live Firestore subscriptions (change requests, permission policies, notifications)
+  useEffect(() => {
+    if (!authReady || !account || !account.active) return;
+    if (!auth.currentUser) return;
+    if (auth.currentUser.uid !== account.uid) return;
 
     const unsubRequests = subscribeChangeRequestsLive(
       account,
@@ -753,8 +1138,6 @@ function ContactsDirectoryApp() {
     );
 
     return () => {
-      unsubContacts();
-      unsubDistricts();
       unsubRequests();
       unsubPolicies();
       unsubNotifications();
@@ -863,15 +1246,29 @@ function ContactsDirectoryApp() {
     return () => clearInterval(timer);
   }, [resetCooldown > 0]);
 
-  // Sync /auth-action route on browser popstate
+  // Sync settings navigation stack and /auth-action route on browser/hardware back
   useEffect(() => {
     const onPopState = () => {
-      const cleanPath = window.location.pathname.replace(/\/+$/, '');
-      if (cleanPath === '/auth-action') {
-        const sp = new URLSearchParams(window.location.search);
+      if (settingsStackRef.current.length > 0) {
+        settingsHistoryDepthRef.current = Math.max(0, settingsHistoryDepthRef.current - 1);
+        popSettingsNav();
+        return;
+      }
+      const parsed = parseAuthActionLocation(
+        window.location.pathname,
+        window.location.search,
+        window.location.hash,
+        firebaseConfig.apiKey
+      );
+      if (parsed.isAuthActionPath) {
         setAuthActionParams({
-          mode: sp.get('mode') || '',
-          oobCode: sp.get('oobCode') || '',
+          mode: parsed.mode,
+          oobCode: parsed.oobCode,
+          apiKey: parsed.apiKey,
+          continueUrl: parsed.continueUrl,
+          apiKeyMismatch: parsed.apiKeyMismatch,
+          passwordResetCompleted: parsed.passwordResetCompleted,
+          appOpenFailed: parsed.appOpenFailed,
         });
       } else {
         setAuthActionParams(null);
@@ -879,46 +1276,62 @@ function ContactsDirectoryApp() {
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [popSettingsNav]);
 
   // Auto-poll email verification every 3 seconds via reload() until verified
   useEffect(() => {
-    if (!authReady || !isOnline || !auth.currentUser || emailVerifiedState) return;
+    if (!authReady || !isOnline || !auth.currentUser || emailVerifiedState) {
+      stopEmailVerificationPolling();
+      return;
+    }
     let active = true;
-    const timer = setInterval(async () => {
+    const expectedUid = auth.currentUser.uid;
+    stopEmailVerificationPolling();
+    verifyPollTimerRef.current = setInterval(async () => {
       const currentUser = auth.currentUser;
-      if (!currentUser || !active || !navigator.onLine) return;
+      if (!currentUser || currentUser.uid !== expectedUid || !active || !navigator.onLine) {
+        return;
+      }
       try {
         await currentUser.reload();
-        if (!active) return;
-        const refreshed = auth.currentUser || currentUser;
+        if (!active || auth.currentUser?.uid !== expectedUid) return;
+        const refreshed = auth.currentUser;
         if (refreshed.emailVerified) {
+          stopEmailVerificationPolling();
+          setEmailVerifiedState(true);
           await refreshed.getIdToken(true);
+          if (!active || auth.currentUser?.uid !== expectedUid) return;
           const resolved = await ensureUserAccount(
             refreshed.uid,
             refreshed.email || '',
             refreshed.displayName || ''
           );
-          if (!active) return;
+          if (!active || auth.currentUser?.uid !== expectedUid) return;
           setAccount(resolved);
           await cacheSessionAccount(resolved);
-          setEmailVerifiedState(true);
           setShowVerificationScreen(false);
           setShowAuthModal(false);
           setAuthModalReason('');
           setAuthError('');
           setAuthSuccess('');
-          showToast('تم توثيق بريدك الإلكتروني بنجاح!');
+          showToast('تم توثيق بريدك الإلكتروني بنجاح');
         }
-      } catch {
-        // Ignore transient network errors while polling
+      } catch (err) {
+        if (!active || auth.currentUser?.uid !== expectedUid) return;
+        if (!isFirestoreOfflineError(err) && auth.currentUser?.emailVerified) {
+          void logTechnicalErrorSilently('verify_poll_resolve', err);
+          if (isFirestoreQuotaError(err)) {
+            setGeoQuotaNotice(FIRESTORE_QUOTA_ERROR_AR);
+          }
+          setAuthError(formatProfileLoadError(err));
+        }
       }
     }, 3000);
     return () => {
       active = false;
-      clearInterval(timer);
+      stopEmailVerificationPolling();
     };
-  }, [authReady, isOnline, account?.uid, emailVerifiedState, showToast]);
+  }, [authReady, isOnline, account?.uid, emailVerifiedState, showToast, stopEmailVerificationPolling]);
 
   // Load saved accounts strictly when the login modal opens; reset transient sub-view when closed
   useEffect(() => {
@@ -939,16 +1352,76 @@ function ContactsDirectoryApp() {
     };
   }, [showAuthModal]);
 
-  // Automatically close Auth modal once account becomes active (unless showing email verification step)
+  // Automatically close Auth modal once account becomes active (unless showing email verification step or awaiting a switch to another account)
   useEffect(() => {
-    if (account && account.active && showAuthModal && !showVerificationScreen) {
-      setShowAuthModal(false);
-      setAuthModalReason('');
-      setAuthError('');
-      setAuthSuccess('');
-      showToast(`مرحباً ${account.displayName || 'بك'}`);
+    if (!account || !account.active || !showAuthModal || showVerificationScreen) return;
+    if (isSwitchingAccountRef.current && switchOriginUidRef.current && account.uid === switchOriginUidRef.current) {
+      return;
     }
-  }, [account?.uid, account?.active, showAuthModal, showVerificationScreen, showToast]);
+    const wasSwitching = isSwitchingAccountRef.current;
+    setShowAuthModal(false);
+    setAuthModalReason('');
+    setAuthError('');
+    setAuthSuccess('');
+    if (wasSwitching) {
+      clearSettingsNav(true);
+    }
+    showToast('تم تسجيل الدخول بنجاح');
+  }, [account?.uid, account?.active, showAuthModal, showVerificationScreen, isSwitchingAccount, clearSettingsNav, showToast]);
+
+  // Track real user interactions only (never background syncs or passive open tabs)
+  // to maintain the per-account 30-day inactivity timeout accurately.
+  useEffect(() => {
+    const activeUid = account?.uid;
+    if (!activeUid || !auth.currentUser || auth.currentUser.uid !== activeUid) return;
+    lastActivityWriteRef.current = 0;
+    const ACTIVITY_THROTTLE_MS = 60 * 1000;
+    let dirty = false;
+
+    const recordActivity = (force = false) => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden' && !force) {
+        return;
+      }
+      const now = Date.now();
+      if (!force && now - lastActivityWriteRef.current < ACTIVITY_THROTTLE_MS) {
+        dirty = true;
+        return;
+      }
+      lastActivityWriteRef.current = now;
+      dirty = false;
+      void touchSavedAccountActivity(activeUid, now).catch(() => {});
+    };
+
+    const onUserInteraction = () => recordActivity(false);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && dirty) {
+        recordActivity(true);
+      }
+    };
+
+    const events: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'keydown',
+      'input',
+      'click',
+      'touchstart',
+      'wheel',
+    ];
+    for (const evt of events) {
+      window.addEventListener(evt, onUserInteraction, { passive: true });
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      for (const evt of events) {
+        window.removeEventListener(evt, onUserInteraction);
+      }
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (dirty) {
+        void touchSavedAccountActivity(activeUid, Date.now()).catch(() => {});
+      }
+    };
+  }, [account?.uid]);
 
   // Silent scheduled auto-backup check for super_admin
   useEffect(() => {
@@ -992,12 +1465,24 @@ function ContactsDirectoryApp() {
     try {
       await applyAuthPersistence(rememberMe);
       const cred = await signInWithPopup(auth, googleProvider);
+      if (
+        isSwitchingAccountRef.current &&
+        switchOriginUidRef.current &&
+        cred.user.uid === switchOriginUidRef.current
+      ) {
+        setAuthModalReason('هذا الحساب نشط حالياً. اختر حساباً آخر للتبديل أو اضغط رجوع.');
+        return;
+      }
+      explicitLoginUidRef.current = cred.user.uid;
       setEmailVerifiedState(cred.user.emailVerified);
       setShowVerificationScreen(false);
-      void saveAuthenticatedAccountToDevice(cred.user, null).then(() =>
-        listSavedAccounts().then(setSavedAccounts).catch(() => {})
-      );
+      await saveAuthenticatedAccountToDevice(cred.user, null, {
+        rememberSession: rememberMe,
+        preserveActivity: false,
+      }).catch(() => {});
+      void listSavedAccounts().then(setSavedAccounts).catch(() => {});
     } catch (err) {
+      explicitLoginUidRef.current = null;
       setAuthError(mapFirebaseAuthError(err));
     }
   };
@@ -1024,19 +1509,23 @@ function ContactsDirectoryApp() {
     try {
       await applyAuthPersistence(rememberMe);
       const cred = await signInWithEmailAndPassword(auth, email, rawPassword);
+      explicitLoginUidRef.current = cred.user.uid;
       setEmailVerifiedState(cred.user.emailVerified);
       setLoginPassword('');
       setFailedAttempts(0);
       setCooldownUntil(0);
-      void saveAuthenticatedAccountToDevice(cred.user, null).then(() =>
-        listSavedAccounts().then(setSavedAccounts).catch(() => {})
-      );
+      await saveAuthenticatedAccountToDevice(cred.user, null, {
+        rememberSession: rememberMe,
+        preserveActivity: false,
+      }).catch(() => {});
+      void listSavedAccounts().then(setSavedAccounts).catch(() => {});
       if (!cred.user.emailVerified) {
         setShowVerificationScreen(true);
       } else {
         setShowVerificationScreen(false);
       }
     } catch (err) {
+      explicitLoginUidRef.current = null;
       if (isCredentialRejectionError(err)) {
         const nextFails = failedAttempts + 1;
         setFailedAttempts(nextFails);
@@ -1065,7 +1554,12 @@ function ContactsDirectoryApp() {
     if (signingInSavedUid || signingInEmail) return;
     setAuthError('');
     setAuthSuccess('');
+    if (isSwitchingAccountRef.current && account && savedAcc.uid === account.uid) {
+      setAuthModalReason('هذا الحساب نشط حالياً. اختر حساباً آخر للتبديل أو اضغط رجوع.');
+      return;
+    }
     setSigningInSavedUid(savedAcc.uid);
+    explicitLoginUidRef.current = savedAcc.uid;
     try {
       const result = await signInWithSavedAccountOnDevice(savedAcc.uid);
       if (result.status === 'restored') {
@@ -1073,17 +1567,37 @@ function ContactsDirectoryApp() {
         if (updatedList) setSavedAccounts(updatedList);
         return;
       }
+      explicitLoginUidRef.current = null;
       if (result.status === 'expired') {
         const updatedList = await listSavedAccounts().catch(() => null);
         if (updatedList) setSavedAccounts(updatedList);
+        const nextPrompt: PublicSavedAccount = { ...savedAcc, sessionExpired: true };
         setLoginEmail(savedAcc.email);
         setLoginPassword('');
-        setPasswordPromptAccount({ ...savedAcc, sessionExpired: true });
-        setAuthViewMode('password_only');
-        setAuthError(result.reason);
+        setAuthError('');
+        setAuthModalReason(result.reason);
+        if (isSwitchingAccountRef.current) {
+          openSettingsSubPage(
+            {
+              kind: 'switch_account',
+              authViewMode: 'password_only',
+              passwordPromptAccount: nextPrompt,
+            },
+            () => {
+              setPasswordPromptAccount(nextPrompt);
+              setAuthViewMode('password_only');
+            }
+          );
+        } else {
+          setPasswordPromptAccount(nextPrompt);
+          setAuthViewMode('password_only');
+        }
         return;
       }
       setAuthError(result.reason);
+    } catch (err) {
+      explicitLoginUidRef.current = null;
+      setAuthError(mapFirebaseAuthError(err));
     } finally {
       setSigningInSavedUid(null);
     }
@@ -1151,16 +1665,19 @@ function ContactsDirectoryApp() {
       );
       setAccount(resolved);
       await cacheSessionAccount(resolved);
-      void saveAuthenticatedAccountToDevice(cred.user, resolved).then(() =>
-        listSavedAccounts().then(setSavedAccounts).catch(() => {})
-      );
+      explicitLoginUidRef.current = cred.user.uid;
+      await saveAuthenticatedAccountToDevice(cred.user, resolved, {
+        rememberSession: rememberMe,
+        preserveActivity: false,
+      }).catch(() => {});
+      void listSavedAccounts().then(setSavedAccounts).catch(() => {});
       setEmailVerifiedState(cred.user.emailVerified);
       setRegisterPassword('');
       setRegisterConfirm('');
 
       if (!cred.user.emailVerified) {
         try {
-          await sendEmailVerification(cred.user);
+          await sendVerificationEmailWithContinueUrl(cred.user);
           setVerifyCooldown(60);
           setAuthSuccess(
             'تم إنشاء الحساب وإرسال رابط التوثيق إلى بريدك الإلكتروني. تحقق من البريد الوارد ومجلد الرسائل غير المرغوب فيها (Spam).'
@@ -1206,7 +1723,7 @@ function ContactsDirectoryApp() {
     try {
       try {
         await sendPasswordResetEmail(auth, email, {
-          url: `${window.location.origin}/auth-action`,
+          url: `${OFFICIAL_APP_URL}/auth-action?passwordReset=1`,
           handleCodeInApp: false,
         });
       } catch (innerErr) {
@@ -1243,6 +1760,42 @@ function ContactsDirectoryApp() {
     }
   };
 
+  const getEmailVerificationContinueUrl = useCallback((): string => {
+    if (typeof window !== 'undefined' && /^https?:\/\//i.test(window.location.origin)) {
+      const host = window.location.hostname.toLowerCase();
+      if (host === 'localhost' || host === '127.0.0.1') {
+        return `${window.location.origin}/?emailVerified=1`;
+      }
+    }
+    return `${OFFICIAL_APP_URL}/?emailVerified=1`;
+  }, []);
+
+  const sendVerificationEmailWithContinueUrl = useCallback(
+    async (firebaseUser: NonNullable<typeof auth.currentUser>) => {
+      try {
+        await sendEmailVerification(firebaseUser, {
+          url: getEmailVerificationContinueUrl(),
+          handleCodeInApp: false,
+        });
+      } catch (innerErr) {
+        const code =
+          innerErr && typeof innerErr === 'object' && 'code' in innerErr
+            ? String((innerErr as { code?: unknown }).code || '')
+            : '';
+        if (
+          code === 'auth/unauthorized-continue-uri' ||
+          code === 'auth/invalid-continue-uri' ||
+          code === 'auth/missing-continue-uri'
+        ) {
+          await sendEmailVerification(firebaseUser);
+        } else {
+          throw innerErr;
+        }
+      }
+    },
+    [getEmailVerificationContinueUrl]
+  );
+
   const handleSendVerificationEmail = async () => {
     const firebaseUser = auth.currentUser;
     if (!firebaseUser || sendingVerification || verifyCooldown > 0) return;
@@ -1250,7 +1803,7 @@ function ContactsDirectoryApp() {
     setAuthSuccess('');
     setSendingVerification(true);
     try {
-      await sendEmailVerification(firebaseUser);
+      await sendVerificationEmailWithContinueUrl(firebaseUser);
       setVerifyCooldown(60);
       setAuthSuccess(
         `تم إعادة إرسال رابط توثيق البريد الإلكتروني إلى ${firebaseUser.email}. تحقق من البريد الوارد ومجلد الرسائل غير المرغوب فيها (Spam).`
@@ -1284,7 +1837,7 @@ function ContactsDirectoryApp() {
       if (refreshedUser.emailVerified) {
         setShowVerificationScreen(false);
         if (resolved.active) {
-          showToast('تم توثيق بريدك الإلكتروني بنجاح!');
+          showToast('تم توثيق بريدك الإلكتروني بنجاح');
         }
       } else {
         setAuthSuccess(
@@ -1312,44 +1865,89 @@ function ContactsDirectoryApp() {
   };
 
   const handleSignOut = async () => {
-    setShowAllMenuModal(false);
-    setShowDisplaySizeModal(false);
-    setShowTrashModal(false);
-    setShowAuditModal(false);
-    setShowAccountsModal(false);
-    setShowBackupsModal(false);
-    setShowAppUpdateAdminModal(false);
-    setTestAppUpdateConfig(null);
-    void cancelAndCleanupApkUpdate();
-    setShowChangeRequestsModal(false);
-    setShowImportModal(false);
-    setShowExportModal(false);
-    setShowContactModal(false);
-    setForceRequestMode(false);
-    setShowVerificationScreen(false);
-    setVerifyCooldown(0);
-    setEmailVerifiedState(false);
-    setAuthError('');
-    setAuthSuccess('');
-    setAuthModalReason('');
-    setLoginPassword('');
-    if (auth.currentUser) {
-      await saveAuthenticatedAccountToDevice(auth.currentUser, account).catch(() => {});
+    stopEmailVerificationPolling();
+    try {
+      const signingOutUser = auth.currentUser;
+      const signingOutAccount = account;
+      if (signingOutUser) {
+        // Expire ONLY the account being signed out; preserve other saved accounts' sessions
+        await saveAuthenticatedAccountToDevice(signingOutUser, signingOutAccount, {
+          rememberSession: false,
+        }).catch(() => {});
+      }
+      const latestSaved = await listSavedAccounts().catch(() => []);
+      PermissionService.replaceAllPolicies([]);
+      explicitLoginUidRef.current = null;
+      await signOut(auth);
+      authSeqRef.current += 1;
+      await clearUserSessionCache();
+      setSavedAccounts(latestSaved);
+      prevAuthUidRef.current = null;
+      clearSettingsNav(true);
+      setShowAllMenuModal(false);
+      setShowDisplaySizeModal(false);
+      setShowTrashModal(false);
+      setShowAuditModal(false);
+      setShowAccountsModal(false);
+      setShowBackupsModal(false);
+      setShowAppUpdateAdminModal(false);
+      setShowChangeRequestsModal(false);
+      setShowImportModal(false);
+      setShowExportModal(false);
+      setShowContactModal(false);
+      setShowDuplicateAddressesModal(false);
+      setShowGlobalDuplicatesModal(false);
+      setShowFindReplaceModal(false);
+      setShowForgotPasswordModal(false);
+      setEditingContact(null);
+      setMenuContact(null);
+      setSingleExportContact(null);
+      setPendingBulkDeleteTargets(null);
+      setPendingBulkDeleteRequestTargets(null);
+      setForceRequestMode(false);
+      setShowVerificationScreen(false);
+      setVerifyCooldown(0);
+      setResetCooldown(0);
+      setEmailVerifiedState(false);
+      setSendingVerification(false);
+      setRefreshingAccount(false);
+      setSigningInEmail(false);
+      setSigningInSavedUid(null);
+      setRegistering(false);
+      setLoadingProfile(false);
+      setAuthError('');
+      setAuthSuccess('');
+      setAuthModalReason('');
+      setForgotError('');
+      setForgotSuccess('');
+      setForgotEmailPrefill('');
+      setLoginEmail('');
+      setLoginPassword('');
+      setShowLoginPassword(false);
+      setRegisterName('');
+      setRegisterEmail('');
+      setRegisterPassword('');
+      setRegisterConfirm('');
+      setShowRegisterPassword(false);
+      setFailedAttempts(0);
+      setCooldownUntil(0);
+      setGeoQuotaNotice('');
+      pendingRegisterNameRef.current = '';
+      setAccount(null);
+      setChangeRequests([]);
+      setNotifications([]);
+      setTrashCount(0);
+      setSelectedIds(new Set());
+      setSelectionMode(false);
+      setUndoEntry(null);
+      setPasswordPromptAccount(null);
+      setAuthViewMode('auto');
+      setShowAuthModal(true);
+      showToast('تم تسجيل الخروج بنجاح');
+    } catch (err) {
+      void logTechnicalErrorSilently('sign_out', err);
+      showToast('تعذر تسجيل الخروج، يرجى إعادة المحاولة', 'error');
     }
-    const latestSaved = await listSavedAccounts().catch(() => []);
-    setSavedAccounts(latestSaved);
-    await clearUserSessionCache();
-    await signOut(auth);
-    setAccount(null);
-    setChangeRequests([]);
-    setNotifications([]);
-    setSelectedIds(new Set());
-    setSelectionMode(false);
-    setUndoEntry(null);
-    setPasswordPromptAccount(null);
-    setAuthViewMode('auto');
-    setShowAuthModal(true);
-    showToast('تم تسجيل الخروج؛ يمكنك اختيار حساب محفوظ أو الاستمرار كزائر');
   };
 
   const requireAuthorizedAction = useCallback(
@@ -1411,7 +2009,7 @@ function ContactsDirectoryApp() {
     }
     setSyncingNow(true);
     try {
-      const refreshed = await forceCloudRefresh();
+      const refreshed = await forceCloudRefresh({ ignoreMetaCheck: true });
       await testConnection();
       setContacts(refreshed.contacts);
       setCustomDistricts(refreshed.districts);
@@ -1479,16 +2077,16 @@ function ContactsDirectoryApp() {
   }, [currentFilter, noBatchCount, contacts.length, applyFilter]);
 
   const availableFilterGovernorates = useMemo(
-    () => getSelectableGovernorates(customDistricts, contacts),
-    [customDistricts, contacts]
+    () => (showGeoFilter ? getSelectableGovernorates(customDistricts, contacts) : []),
+    [showGeoFilter, customDistricts, contacts]
   );
 
   const availableFilterDistricts = useMemo(
     () =>
-      prefs.filterGovernorate
+      showGeoFilter && prefs.filterGovernorate
         ? getDistrictsForLocation('', prefs.filterGovernorate, customDistricts, contacts)
         : [],
-    [prefs.filterGovernorate, customDistricts, contacts]
+    [showGeoFilter, prefs.filterGovernorate, customDistricts, contacts]
   );
 
   // Smart Search + Exclusive Filter (currentFilter: all | batch... | nobatch | favorites) + Geo Filters + Sort
@@ -1560,7 +2158,7 @@ function ContactsDirectoryApp() {
     [contacts, selectedIds]
   );
 
-  const toggleSelectId = (id: string) => {
+  const toggleSelectId = useCallback((id: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -1568,16 +2166,31 @@ function ContactsDirectoryApp() {
       if (next.size === 0) setSelectionMode(false);
       return next;
     });
-  };
+  }, []);
 
-  const handleLongPressSelect = (id: string) => {
+  const handleLongPressSelect = useCallback((id: string) => {
     setSelectionMode(true);
     setSelectedIds((prev) => {
       const next = new Set(prev);
       next.add(id);
       return next;
     });
-  };
+  }, []);
+
+  const handleLongPressSelectAuthorized = useCallback(
+    (id: string) => {
+      requireAuthorizedAction(
+        'user',
+        () => handleLongPressSelect(id),
+        'يرجى تسجيل الدخول للمتابعة.'
+      );
+    },
+    [requireAuthorizedAction, handleLongPressSelect]
+  );
+
+  const handleOpenContactMenu = useCallback((c: Contact) => {
+    setMenuContact(c);
+  }, []);
 
   const handleSelectAllFiltered = () => {
     setSelectionMode(true);
@@ -1631,6 +2244,16 @@ function ContactsDirectoryApp() {
   const canUseSuperAdminFeatures = Boolean(
     account && account.active && PermissionService.isSuperAdmin(account) && isOnline
   );
+  const canReviewRequests = useMemo(
+    () =>
+      canReviewChangeRequests(account, {
+        isSignedIn: Boolean(auth.currentUser),
+        uid: auth.currentUser?.uid ?? null,
+        emailVerified: Boolean(auth.currentUser?.emailVerified || emailVerifiedState),
+      }).allowed,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [account, emailVerifiedState, permissionsVersion]
+  );
   const canUseInlineReplace = Boolean(
     canSetting('settings.find_replace') && isOnline && account && account.active
   );
@@ -1654,7 +2277,20 @@ function ContactsDirectoryApp() {
     [account, permissionsVersion, showToast]
   );
 
-  // If user loses inline permissions live while toggles are active, close them cleanly
+  const openAuthorizedSettingsSubPage = useCallback(
+    (key: PermissionKey, target: SettingsNavEntry, action: () => void) => {
+      try {
+        PermissionService.assertPermission(account, key);
+        openSettingsSubPage(target, action);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'ليس لديك صلاحية للوصول إلى هذا الإعداد.');
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [account, permissionsVersion, openSettingsSubPage, showToast]
+  );
+
+  // If user loses permissions live while toggles/modals are active, close them cleanly
   useEffect(() => {
     if (!canUseInlineReplace && showInlineReplace) {
       setShowInlineReplace(false);
@@ -1663,12 +2299,22 @@ function ContactsDirectoryApp() {
     if (!canUseDuplicateGroups && showDuplicateGroupsOnly) {
       setShowDuplicateGroupsOnly(false);
     }
-  }, [canUseInlineReplace, showInlineReplace, canUseDuplicateGroups, showDuplicateGroupsOnly]);
+    if (!canReviewRequests && showChangeRequestsModal) {
+      setShowChangeRequestsModal(false);
+    }
+  }, [
+    canUseInlineReplace,
+    showInlineReplace,
+    canUseDuplicateGroups,
+    showDuplicateGroupsOnly,
+    canReviewRequests,
+    showChangeRequestsModal,
+  ]);
 
   // Unified bar (inside Gear menu): available field scopes & live find/replace matches
   const inlineFieldScopeOptions = useMemo(
-    () => getAvailableFieldScopeOptions(contacts),
-    [contacts]
+    () => (showAllMenuModal && showInlineReplace ? getAvailableFieldScopeOptions(contacts) : []),
+    [showAllMenuModal, showInlineReplace, contacts]
   );
 
   const inlineFindReplaceMatches = useMemo(() => {
@@ -1801,8 +2447,9 @@ function ContactsDirectoryApp() {
 
   // Unified bar (inside Gear menu): duplicate addresses grouped and sorted with repeat counts
   const internalDuplicateCandidates = useMemo(
-    () => (canUseDuplicateGroups ? scanContactsForDuplicateAddresses(contacts) : []),
-    [canUseDuplicateGroups, contacts]
+    () =>
+      showAllMenuModal && canUseDuplicateGroups ? scanContactsForDuplicateAddresses(contacts) : [],
+    [showAllMenuModal, canUseDuplicateGroups, contacts]
   );
 
   const duplicateAddressGroups = useMemo(() => {
@@ -1863,7 +2510,7 @@ function ContactsDirectoryApp() {
     phones: string[];
     customFields: ContactCustomField[];
   }) => {
-    if (!account || !account.active) {
+    if (!account) {
       if (forceRequestMode && editingContact) {
         if (!navigator.onLine) {
           const offlineMsg = 'يجب توفر اتصال بالإنترنت لإرسال طلب التعديل';
@@ -1887,6 +2534,11 @@ function ContactsDirectoryApp() {
       }
       requireAuthorizedAction('user', () => {}, 'يرجى تسجيل الدخول لإتمام الحفظ.');
       return;
+    }
+
+    if (!account.active) {
+      requireAuthorizedAction('user', () => {}, 'هذا الحساب متوقف حالياً.');
+      throw new Error('هذا الحساب غير مفعّل ولا يمكنه تنفيذ التعديلات أو إرسال الطلبات.');
     }
 
     const sendAsRequest = forceRequestMode || account.role === 'user';
@@ -1918,7 +2570,11 @@ function ContactsDirectoryApp() {
             ...formData,
             ...(editingContact?.social ? { social: editingContact.social } : {}),
           },
-          previousSummary
+          previousSummary,
+          undefined,
+          editingContact
+            ? { targetVersion: editingContact.version, previousContact: editingContact }
+            : undefined
         );
         setChangeRequests((prev) => [createdReq, ...prev.filter((r) => r.id !== createdReq.id)]);
         setEditingContact(null);
@@ -1934,6 +2590,18 @@ function ContactsDirectoryApp() {
         showToast(errText, 'error');
         throw new Error(errText);
       }
+    }
+
+    const directCheck = canDirectWriteContact(account, {
+      isSignedIn: Boolean(auth.currentUser),
+      uid: auth.currentUser?.uid ?? null,
+      emailVerified: Boolean(auth.currentUser?.emailVerified || emailVerifiedState),
+    });
+    if (!directCheck.allowed) {
+      const deniedMsg =
+        directCheck.reason || 'لا يملك هذا الحساب صلاحية الحفظ المباشر؛ يتم إرسال التعديل كطلب مراجعة.';
+      showToast(deniedMsg, 'error');
+      throw new Error(deniedMsg);
     }
 
     const previousSnapshot = editingContact
@@ -2020,9 +2688,10 @@ function ContactsDirectoryApp() {
       openVerification?: boolean;
     }) => {
       if (typeof window !== 'undefined') {
-        window.history.pushState({}, '', '/');
+        window.history.replaceState({}, '', '/');
       }
       setAuthActionParams(null);
+      authActionVerifySucceededRef.current = false;
       if (opts?.prefillEmail) {
         setLoginEmail(opts.prefillEmail);
         setForgotEmailPrefill(opts.prefillEmail);
@@ -2046,9 +2715,91 @@ function ContactsDirectoryApp() {
     []
   );
 
+  // Handle returning from Firebase email verification link (?emailVerified=1)
+  useEffect(() => {
+    if (!authReady || !pendingEmailVerifiedReturnRef.current) return;
+    pendingEmailVerifiedReturnRef.current = false;
+
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('emailVerified')) {
+        url.searchParams.delete('emailVerified');
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      }
+    }
+
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      setAuthError('');
+      setAuthSuccess('');
+      setAuthModalReason(
+        'تم فتح رابط التوثيق في متصفح أو جهاز غير مسجّل الدخول. يرجى تسجيل الدخول لمتابعة استخدام الدليل.'
+      );
+      setAuthMode('login');
+      setAuthViewMode('auto');
+      setShowAuthModal(true);
+      return;
+    }
+
+    let active = true;
+    const syncVerifiedReturn = async () => {
+      try {
+        await currentUser.reload();
+        if (!active || auth.currentUser?.uid !== currentUser.uid) return;
+        const refreshed = auth.currentUser;
+        setEmailVerifiedState(refreshed.emailVerified);
+        if (refreshed.emailVerified) {
+          stopEmailVerificationPolling();
+          await refreshed.getIdToken(true);
+          if (!active || auth.currentUser?.uid !== currentUser.uid) return;
+          const resolved = await ensureUserAccount(
+            refreshed.uid,
+            refreshed.email || '',
+            refreshed.displayName || ''
+          );
+          if (!active || auth.currentUser?.uid !== currentUser.uid) return;
+          setAccount(resolved);
+          await cacheSessionAccount(resolved);
+          setShowVerificationScreen(false);
+          setShowAuthModal(false);
+          setAuthModalReason('');
+          setAuthError('');
+          setAuthSuccess('');
+          showToast('تم توثيق بريدك الإلكتروني بنجاح');
+        }
+      } catch (err) {
+        if (!active) return;
+        void logTechnicalErrorSilently('verify_return_reload', err);
+      }
+    };
+    void syncVerifiedReturn();
+    return () => {
+      active = false;
+    };
+  }, [authReady, showToast, stopEmailVerificationPolling]);
+
   const handleAuthActionGoHome = useCallback(() => {
+    const wasVerifyEmail = (authActionParams?.mode || '').trim() === 'verifyEmail';
+    const hasSession = Boolean(auth.currentUser);
+    const didVerify = authActionVerifySucceededRef.current;
+    if (wasVerifyEmail && didVerify && typeof window !== 'undefined') {
+      const host = window.location.hostname.toLowerCase();
+      const isOfficialOrLocal =
+        host === 'contacts-manager-70389.web.app' ||
+        host === 'contacts-manager-70389.firebaseapp.com' ||
+        host === 'localhost' ||
+        host === '127.0.0.1';
+      if (!isOfficialOrLocal && !hasSession) {
+        authActionVerifySucceededRef.current = false;
+        window.location.assign(`${OFFICIAL_APP_URL}/?emailVerified=1`);
+        return;
+      }
+    }
     navigateFromAuthAction();
-  }, [navigateFromAuthAction]);
+    if (wasVerifyEmail && hasSession && didVerify) {
+      showToast('تم توثيق بريدك الإلكتروني بنجاح');
+    }
+  }, [authActionParams?.mode, navigateFromAuthAction, showToast]);
 
   const handleAuthActionGoToLogin = useCallback(
     (prefillEmail?: string) => {
@@ -2071,10 +2822,16 @@ function ContactsDirectoryApp() {
   const handleAuthActionEmailVerified = useCallback(async () => {
     const currentUser = auth.currentUser;
     if (!currentUser) return;
+    stopEmailVerificationPolling();
     await currentUser.reload();
     await currentUser.getIdToken(true);
     const refreshed = auth.currentUser || currentUser;
     setEmailVerifiedState(refreshed.emailVerified);
+    if (!refreshed.emailVerified) {
+      authActionVerifySucceededRef.current = false;
+      return;
+    }
+    authActionVerifySucceededRef.current = true;
     const resolved = await ensureUserAccount(
       refreshed.uid,
       refreshed.email || '',
@@ -2085,14 +2842,14 @@ function ContactsDirectoryApp() {
     setShowVerificationScreen(false);
     setShowAuthModal(false);
     setAuthModalReason('');
-  }, []);
+  }, [stopEmailVerificationPolling]);
 
   const handleAuthActionRequestNewVerification = useCallback(async () => {
     const currentUser = auth.currentUser;
     if (currentUser) {
       try {
         if (verifyCooldown === 0) {
-          await sendEmailVerification(currentUser);
+          await sendVerificationEmailWithContinueUrl(currentUser);
           setVerifyCooldown(60);
         }
         navigateFromAuthAction({ openLogin: true, openVerification: true });
@@ -2107,7 +2864,19 @@ function ContactsDirectoryApp() {
     }
     navigateFromAuthAction({ openLogin: true });
     setAuthModalReason('سجّل الدخول لإعادة إرسال رابط توثيق البريد الإلكتروني.');
-  }, [navigateFromAuthAction, verifyCooldown]);
+  }, [navigateFromAuthAction, sendVerificationEmailWithContinueUrl, verifyCooldown]);
+
+  const handleAfterPasswordReset = useCallback(async (resetEmail: string) => {
+    const normalizedTarget = normalizeAuthEmail(resetEmail);
+    const activeUser = auth.currentUser;
+    if (activeUser && (!normalizedTarget || normalizeAuthEmail(activeUser.email) === normalizedTarget)) {
+      await markSavedAccountSessionExpired(activeUser.uid).catch(() => {});
+      await signOut(auth).catch(() => {});
+      await clearUserSessionCache().catch(() => {});
+      const latestSaved = await listSavedAccounts().catch(() => null);
+      if (latestSaved) setSavedAccounts(latestSaved);
+    }
+  }, []);
 
   if (authActionParams) {
     return (
@@ -2115,12 +2884,18 @@ function ContactsDirectoryApp() {
         <AuthActionPage
           mode={authActionParams.mode}
           oobCode={authActionParams.oobCode}
+          apiKey={authActionParams.apiKey}
+          continueUrl={authActionParams.continueUrl}
+          apiKeyMismatch={Boolean(authActionParams.apiKeyMismatch)}
+          passwordResetCompleted={Boolean(authActionParams.passwordResetCompleted)}
+          appOpenFailed={Boolean(authActionParams.appOpenFailed)}
           isSignedIn={Boolean(auth.currentUser)}
           onGoHome={handleAuthActionGoHome}
           onGoToLogin={handleAuthActionGoToLogin}
           onRequestNewResetLink={handleAuthActionRequestNewReset}
           onRequestNewVerificationLink={handleAuthActionRequestNewVerification}
           onEmailVerifiedSuccess={handleAuthActionEmailVerified}
+          onAfterPasswordReset={handleAfterPasswordReset}
         />
         {showForgotPasswordModal && (
           <React.Suspense fallback={null}>
@@ -2341,19 +3116,19 @@ function ContactsDirectoryApp() {
           </div>
         )}
         {account && auth.currentUser && !emailVerifiedState && (
-          <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-amber-950">
-            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-col items-stretch gap-3 text-amber-950 overflow-hidden">
+            <div className="flex items-start gap-2.5 min-w-0 w-full">
               <Icon name="mail" className="text-amber-600 shrink-0 mt-0.5" />
-              <div className="text-xs leading-relaxed">
-                <strong>بريدك الإلكتروني غير موثّق بعد:</strong> يمكنك تصفح الدليل الآن. لتقديم طلبات إضافة أو تعديل أو حذف، افتح رابط التوثيق المرسل إلى <span dir="ltr">{account.email}</span> (وتحقق من مجلد Spam).
+              <div className="text-xs leading-relaxed min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                <strong>بريدك الإلكتروني غير موثّق بعد:</strong> يمكنك تصفح الدليل الآن. لتقديم طلبات إضافة أو تعديل أو حذف، افتح رابط التوثيق المرسل إلى <span dir="ltr" className="inline-block max-w-full break-all">{account.email}</span> (وتحقق من مجلد Spam).
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 w-full">
               <button
                 type="button"
                 disabled={sendingVerification || verifyCooldown > 0}
                 onClick={() => void handleSendVerificationEmail()}
-                className="rounded-xl border border-amber-400 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
+                className="rounded-xl border border-amber-400 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60 max-w-full"
               >
                 {sendingVerification
                   ? 'جارٍ الإرسال...'
@@ -2369,7 +3144,7 @@ function ContactsDirectoryApp() {
                   setShowVerificationScreen(true);
                   setShowAuthModal(true);
                 }}
-                className="rounded-xl bg-[#004D46] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90"
+                className="rounded-xl bg-[#004D46] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 max-w-full"
               >
                 عرض خطوة التوثيق
               </button>
@@ -2932,14 +3707,8 @@ function ContactsDirectoryApp() {
                       isSelected={selectedIds.has(contact.id)}
                       isFavorite={favoriteIds.has(contact.id)}
                       onToggleSelect={toggleSelectId}
-                      onLongPressSelect={(id) =>
-                        requireAuthorizedAction(
-                          'user',
-                          () => handleLongPressSelect(id),
-                          'يرجى تسجيل الدخول للمتابعة.'
-                        )
-                      }
-                      onOpenMenu={(c) => setMenuContact(c)}
+                      onLongPressSelect={handleLongPressSelectAuthorized}
+                      onOpenMenu={handleOpenContactMenu}
                       onToggleFavorite={toggleFavorite}
                       onCopiedToast={showToast}
                     />
@@ -3365,19 +4134,25 @@ function ContactsDirectoryApp() {
             }
             showToast(`تم تصدير ${count} جهة اتصال بصيغة ${format.toUpperCase()}`);
           }}
+          onBack={hasSettingsBack ? goBackInSettings : undefined}
           onClose={() => {
-            setShowExportModal(false);
-            setSingleExportContact(null);
+            if (hasSettingsBack) {
+              closeSettingsCompletely();
+            } else {
+              setShowExportModal(false);
+              setSingleExportContact(null);
+            }
           }}
         />
       )}
 
-      {showChangeRequestsModal && isAuthenticatedActive && account && (
+      {showChangeRequestsModal && isAuthenticatedActive && account && canReviewRequests && (
         <ChangeRequestsModal
           account={account}
           requests={changeRequests}
           contacts={contacts}
-          onClose={() => setShowChangeRequestsModal(false)}
+          onBack={hasSettingsBack ? goBackInSettings : undefined}
+          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowChangeRequestsModal(false))}
           onToast={showToast}
           onCleared={() => setChangeRequests([])}
         />
@@ -3396,7 +4171,8 @@ function ContactsDirectoryApp() {
             });
             showToast(`تم حفظ ${saved.length} سجل في الدليل`);
           }}
-          onClose={() => setShowImportModal(false)}
+          onBack={hasSettingsBack ? goBackInSettings : undefined}
+          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowImportModal(false))}
         />
       )}
 
@@ -3413,12 +4189,17 @@ function ContactsDirectoryApp() {
               return Array.from(map.values());
             });
           }}
-          onClose={() => setShowTrashModal(false)}
+          onBack={hasSettingsBack ? goBackInSettings : undefined}
+          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowTrashModal(false))}
         />
       )}
 
       {showAuditModal && canSetting('settings.audit_logs') && canUseSuperAdminFeatures && account && (
-        <AuditLogsModal account={account} onClose={() => setShowAuditModal(false)} />
+        <AuditLogsModal
+          account={account}
+          onBack={hasSettingsBack ? goBackInSettings : undefined}
+          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowAuditModal(false))}
+        />
       )}
 
       {showDuplicateAddressesModal && canSetting('settings.duplicate_addresses') && canUseSuperAdminFeatures && account && (
@@ -3436,7 +4217,8 @@ function ContactsDirectoryApp() {
             });
           }}
           onToast={showToast}
-          onClose={() => setShowDuplicateAddressesModal(false)}
+          onBack={hasSettingsBack ? goBackInSettings : undefined}
+          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowDuplicateAddressesModal(false))}
         />
       )}
 
@@ -3453,7 +4235,8 @@ function ContactsDirectoryApp() {
             setContacts((prev) => prev.filter((c) => !removedSet.has(c.id)));
           }}
           onToast={showToast}
-          onClose={() => setShowGlobalDuplicatesModal(false)}
+          onBack={hasSettingsBack ? goBackInSettings : undefined}
+          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowGlobalDuplicatesModal(false))}
         />
       )}
 
@@ -3476,14 +4259,16 @@ function ContactsDirectoryApp() {
             setMenuContact(c);
           }}
           onToast={showToast}
-          onClose={() => setShowFindReplaceModal(false)}
+          onBack={hasSettingsBack ? goBackInSettings : undefined}
+          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowFindReplaceModal(false))}
         />
       )}
 
       {showAccountsModal && canSetting('settings.accounts') && canUseSuperAdminFeatures && account && (
         <AccountsModal
           currentAccount={account}
-          onClose={() => setShowAccountsModal(false)}
+          onBack={hasSettingsBack ? goBackInSettings : undefined}
+          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowAccountsModal(false))}
         />
       )}
 
@@ -3491,7 +4276,8 @@ function ContactsDirectoryApp() {
         <BackupsModal
           account={account}
           currentContacts={contacts}
-          onClose={() => setShowBackupsModal(false)}
+          onBack={hasSettingsBack ? goBackInSettings : undefined}
+          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowBackupsModal(false))}
         />
       )}
 
@@ -3503,40 +4289,9 @@ function ContactsDirectoryApp() {
             account={account}
             currentConfig={appUpdateConfig}
             onUpdated={(nextCfg) => setAppUpdateConfig(nextCfg)}
-            onStartTestUpdate={(previewCfg) => {
-              if (!canManageAppUpdates(account.role, account.active)) return;
-              setShowAppUpdateAdminModal(false);
-              setTestAppUpdateConfig(previewCfg);
-            }}
             onToast={showToast}
-            onClose={() => setShowAppUpdateAdminModal(false)}
-          />
-        )}
-
-      {testAppUpdateConfig &&
-        testAppUpdateEval &&
-        canManageAppUpdates(account?.role, account?.active) && (
-          <AppUpdateNoticeModal
-            config={testAppUpdateConfig}
-            evaluation={testAppUpdateEval}
-            installedVersionName={WEB_APP_VERSION_NAME}
-            installedVersionCode={WEB_APP_VERSION_CODE}
-            testMode={true}
-            onDismissOptional={() => {
-              void cancelAndCleanupApkUpdate();
-              setTestAppUpdateConfig(null);
-            }}
-            onClosePreviewOnly={() => {
-              void cancelAndCleanupApkUpdate();
-              setTestAppUpdateConfig(null);
-            }}
-            onCloseTestMode={(completionToast) => {
-              void cancelAndCleanupApkUpdate();
-              setTestAppUpdateConfig(null);
-              if (completionToast) {
-                showToast(completionToast);
-              }
-            }}
+            onBack={hasSettingsBack ? goBackInSettings : undefined}
+            onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowAppUpdateAdminModal(false))}
           />
         )}
 
@@ -4070,7 +4825,7 @@ function ContactsDirectoryApp() {
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
           dir="rtl"
-          onClick={() => setShowAllMenuModal(false)}
+          onClick={closeSettingsCompletely}
         >
           <div
             className="settings-modal-panel w-[90vw] max-w-full h-auto rounded-2xl border theme-surface shadow-2xl flex flex-col max-h-[90dvh]"
@@ -4098,7 +4853,7 @@ function ContactsDirectoryApp() {
               </div>
               <button
                 type="button"
-                onClick={() => setShowAllMenuModal(false)}
+                onClick={closeSettingsCompletely}
                 className="settings-close-btn min-h-[48px] min-w-[48px] inline-flex items-center justify-center rounded-xl theme-elevated hover:opacity-80 shrink-0"
                 data-tooltip="إغلاق"
                 aria-label="إغلاق"
@@ -4136,22 +4891,25 @@ function ContactsDirectoryApp() {
                 'settings.change_requests': {
                   icon: <Icon name="clipboard-list" size={20} className="h-4 w-4 text-[var(--app-accent)] shrink-0" />,
                   badge: pendingRequestsCount > 0 ? String(pendingRequestsCount) : undefined,
+                  available: Boolean(canReviewRequests),
                   onSelect: () => {
-                    closeSettings();
-                    openAuthorizedSetting('settings.change_requests', () =>
-                      requireAuthorizedAction(
-                        'user',
-                        () => setShowChangeRequestsModal(true),
-                        'سجّل الدخول لمتابعة طلبات التعديل.'
-                      )
+                    openAuthorizedSettingsSubPage(
+                      'settings.change_requests',
+                      { kind: 'change_requests' },
+                      () =>
+                        requireAuthorizedAction(
+                          'admin',
+                          () => setShowChangeRequestsModal(true),
+                          'مراجعة طلبات التعديل مخصصة للمشرفين والمدير الرئيسي فقط.',
+                          true
+                        )
                     );
                   },
                 },
                 'settings.export': {
                   icon: <Icon name="download" size={20} className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0" />,
                   onSelect: () => {
-                    closeSettings();
-                    openAuthorizedSetting('settings.export', () => {
+                    openAuthorizedSettingsSubPage('settings.export', { kind: 'export' }, () => {
                       setSingleExportContact(null);
                       setShowExportModal(true);
                     });
@@ -4162,8 +4920,9 @@ function ContactsDirectoryApp() {
                   badge: String(trashCount),
                   available: Boolean(isOnline && account),
                   onSelect: () => {
-                    closeSettings();
-                    openAuthorizedSetting('settings.trash', () => setShowTrashModal(true));
+                    openAuthorizedSettingsSubPage('settings.trash', { kind: 'trash' }, () =>
+                      setShowTrashModal(true)
+                    );
                   },
                 },
                 'settings.audit_logs': {
@@ -4171,25 +4930,30 @@ function ContactsDirectoryApp() {
                   icon: <Icon name="history" size={20} className="h-4 w-4 theme-muted-text shrink-0" />,
                   available: Boolean(canUseSuperAdminFeatures),
                   onSelect: () => {
-                    closeSettings();
-                    openAuthorizedSetting('settings.audit_logs', () => setShowAuditModal(true));
+                    openAuthorizedSettingsSubPage(
+                      'settings.audit_logs',
+                      { kind: 'audit_logs' },
+                      () => setShowAuditModal(true)
+                    );
                   },
                 },
                 'settings.import': {
                   icon: <Icon name="file-up" size={20} className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0" />,
                   available: Boolean(canUseSuperAdminFeatures),
                   onSelect: () => {
-                    closeSettings();
-                    openAuthorizedSetting('settings.import', () => setShowImportModal(true));
+                    openAuthorizedSettingsSubPage('settings.import', { kind: 'import' }, () =>
+                      setShowImportModal(true)
+                    );
                   },
                 },
                 'settings.duplicate_addresses': {
                   icon: <Icon name="sparkles" size={20} className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0" />,
                   available: Boolean(isOnline && account),
                   onSelect: () => {
-                    closeSettings();
-                    openAuthorizedSetting('settings.duplicate_addresses', () =>
-                      setShowDuplicateAddressesModal(true)
+                    openAuthorizedSettingsSubPage(
+                      'settings.duplicate_addresses',
+                      { kind: 'duplicate_addresses' },
+                      () => setShowDuplicateAddressesModal(true)
                     );
                   },
                 },
@@ -4197,47 +4961,20 @@ function ContactsDirectoryApp() {
                   icon: <Icon name="replace" size={20} className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0" />,
                   available: Boolean(isOnline && account),
                   onSelect: () => {
-                    closeSettings();
-                    openAuthorizedSetting('settings.find_replace', () =>
-                      setShowFindReplaceModal(true)
+                    openAuthorizedSettingsSubPage(
+                      'settings.find_replace',
+                      { kind: 'find_replace' },
+                      () => setShowFindReplaceModal(true)
                     );
                   },
                 },
-                'settings.snapshot_bundle': {
-                  icon: <Icon name="hard-drive" size={20} className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0" />,
-                  available: Boolean(isNativeSqliteRuntime() && account),
-                  onSelect: () => {
-                    closeSettings();
-                    openAuthorizedSetting('settings.snapshot_bundle', () => {
-                      void exportLocalSnapshotBundleFile()
-                        .then((bundle) => {
-                          showToast(
-                            `تم تجهيز snapshot.json محلياً (${bundle.contacts.length} جهة اتصال)`
-                          );
-                        })
-                        .catch((err) => {
-                          void logTechnicalErrorSilently('export_snapshot_bundle', err);
-                          showToast('تعذر تجهيز لقطة البناء المحلية');
-                        });
-                    });
-                  },
-                },
                 'settings.cloud_web': {
-                  // فتح الموقع السحابي
+                  // فتح الموقع السحابي الرسمي على Firebase Hosting
                   icon: <Icon name="external-link" size={20} className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0" />,
-                  href:
-                    (
-                      CLOUD_APP_URL ||
-                      (typeof window !== 'undefined' && /^https?:\/\//i.test(window.location.origin)
-                        ? window.location.origin
-                        : '')
-                    ).replace(/\/+$/, '') || undefined,
+                  href: OFFICIAL_APP_URL,
                   fullWidth: true,
                   onSelect: () => {
                     closeSettings();
-                    if (!CLOUD_APP_URL && typeof window === 'undefined') {
-                      showToast('لم يتم نشر نسخة الويب بعد');
-                    }
                   },
                 },
                 'settings.check_updates': {
@@ -4269,16 +5006,18 @@ function ContactsDirectoryApp() {
                   icon: <Icon name="shield" size={20} className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0" />,
                   available: Boolean(canUseSuperAdminFeatures),
                   onSelect: () => {
-                    closeSettings();
-                    openAuthorizedSetting('settings.accounts', () => setShowAccountsModal(true));
+                    openAuthorizedSettingsSubPage('settings.accounts', { kind: 'accounts' }, () =>
+                      setShowAccountsModal(true)
+                    );
                   },
                 },
                 'settings.backups': {
                   icon: <Icon name="hard-drive" size={20} className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0" />,
                   available: Boolean(canUseSuperAdminFeatures),
                   onSelect: () => {
-                    closeSettings();
-                    openAuthorizedSetting('settings.backups', () => setShowBackupsModal(true));
+                    openAuthorizedSettingsSubPage('settings.backups', { kind: 'backups' }, () =>
+                      setShowBackupsModal(true)
+                    );
                   },
                 },
                 'settings.app_updates': {
@@ -4288,9 +5027,10 @@ function ContactsDirectoryApp() {
                     ? `v${appUpdateConfig.versionName}`
                     : undefined,
                   onSelect: () => {
-                    closeSettings();
-                    openAuthorizedSetting('settings.app_updates', () =>
-                      setShowAppUpdateAdminModal(true)
+                    openAuthorizedSettingsSubPage(
+                      'settings.app_updates',
+                      { kind: 'app_updates' },
+                      () => setShowAppUpdateAdminModal(true)
                     );
                   },
                 },
@@ -4312,7 +5052,13 @@ function ContactsDirectoryApp() {
                 },
               };
 
+              const isRegularOrGuestInSettings = !account || account.role === 'user';
+
               const visibleDefs = PermissionService.getVisibleSettings(account).filter((def) => {
+                // Hide «طلبات التعديل» only from regular users/guests inside the Gear settings menu
+                if (isRegularOrGuestInSettings && def.key === 'settings.change_requests') {
+                  return false;
+                }
                 // Find/Replace and Duplicate Addresses are now merged into the unified bar at top of the Gear menu
                 if (
                   def.key === 'settings.duplicate_addresses' ||
@@ -4343,6 +5089,9 @@ function ContactsDirectoryApp() {
               // Search strictly via PermissionService (role-checked inside service)
               const matchedSettings = isSearching
                 ? PermissionService.searchSettings(account, settingsSearchQuery).filter((def) => {
+                    if (isRegularOrGuestInSettings && def.key === 'settings.change_requests') {
+                      return false;
+                    }
                     const meta = metaMap[def.key];
                     return Boolean(meta && meta.available !== false);
                   })
@@ -4487,9 +5236,10 @@ function ContactsDirectoryApp() {
                             <button
                               type="button"
                               onClick={() => {
-                                closeSettings();
-                                openAuthorizedSetting('settings.find_replace', () =>
-                                  setShowFindReplaceModal(true)
+                                openAuthorizedSettingsSubPage(
+                                  'settings.find_replace',
+                                  { kind: 'find_replace' },
+                                  () => setShowFindReplaceModal(true)
                                 );
                               }}
                               className="text-xs font-semibold text-[var(--app-primary-strong)] hover:underline"
@@ -4540,9 +5290,10 @@ function ContactsDirectoryApp() {
                           <button
                             type="button"
                             onClick={() => {
-                              closeSettings();
-                              openAuthorizedSetting('settings.find_replace', () =>
-                                setShowFindReplaceModal(true)
+                              openAuthorizedSettingsSubPage(
+                                'settings.find_replace',
+                                { kind: 'find_replace' },
+                                () => setShowFindReplaceModal(true)
                               );
                             }}
                             aria-label="بحث واستبدال"
@@ -4558,9 +5309,10 @@ function ContactsDirectoryApp() {
                           <button
                             type="button"
                             onClick={() => {
-                              closeSettings();
-                              openAuthorizedSetting('settings.duplicate_addresses', () =>
-                                setShowDuplicateAddressesModal(true)
+                              openAuthorizedSettingsSubPage(
+                                'settings.duplicate_addresses',
+                                { kind: 'duplicate_addresses' },
+                                () => setShowDuplicateAddressesModal(true)
                               );
                             }}
                             aria-label="بحث العناوين المتكررة"
@@ -4581,9 +5333,10 @@ function ContactsDirectoryApp() {
                           <button
                             type="button"
                             onClick={() => {
-                              closeSettings();
-                              openAuthorizedSetting('settings.global_duplicates', () =>
-                                setShowGlobalDuplicatesModal(true)
+                              openAuthorizedSettingsSubPage(
+                                'settings.global_duplicates',
+                                { kind: 'global_duplicates' },
+                                () => setShowGlobalDuplicatesModal(true)
                               );
                             }}
                             aria-label="بحث التكرار الشامل"
@@ -4598,7 +5351,7 @@ function ContactsDirectoryApp() {
                     </div>
                   )}
 
-                  <div className="p-5 overflow-y-auto space-y-5 text-sm">
+                  <div ref={settingsScrollRef} className="p-5 overflow-y-auto space-y-5 text-sm">
                     {showDuplicateGroupsOnly && canUseDuplicateGroups ? (
                       filteredDuplicateGroups.length === 0 ? (
                         <div className="py-10 text-center space-y-3">
@@ -4645,9 +5398,10 @@ function ContactsDirectoryApp() {
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        closeSettings();
-                                        openAuthorizedSetting('settings.duplicate_addresses', () =>
-                                          setShowDuplicateAddressesModal(true)
+                                        openAuthorizedSettingsSubPage(
+                                          'settings.duplicate_addresses',
+                                          { kind: 'duplicate_addresses' },
+                                          () => setShowDuplicateAddressesModal(true)
                                         );
                                       }}
                                       className="min-h-[48px] rounded-xl border theme-border theme-surface px-3 text-xs font-semibold text-[var(--app-primary-strong)] hover:opacity-90"
@@ -4879,16 +5633,26 @@ function ContactsDirectoryApp() {
               );
             })()}
 
-            <div className="border-t theme-border px-6 py-3.5 flex items-center justify-between gap-3">
+            <div className="border-t theme-border px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
               {account ? (
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  className="min-h-[48px] rounded-xl border theme-border theme-elevated px-4 text-xs font-semibold text-red-600 dark:text-red-300 hover:opacity-90 flex items-center gap-2"
-                >
-                  <Icon name="log-out" size={20} className="h-4 w-4" />
-                  <span>تسجيل الخروج</span>
-                </button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    className="min-h-[48px] rounded-xl border theme-border theme-elevated px-4 text-xs font-semibold text-red-600 dark:text-red-300 hover:opacity-90 flex items-center gap-2"
+                  >
+                    <Icon name="log-out" size={20} className="h-4 w-4" />
+                    <span>تسجيل الخروج</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenSwitchAccount}
+                    className="min-h-[48px] rounded-xl border theme-border theme-elevated px-4 text-xs font-semibold text-[var(--app-primary-strong)] hover:opacity-90 flex items-center gap-2"
+                  >
+                    <Icon name="users" size={20} className="h-4 w-4" />
+                    <span>تبديل الحساب</span>
+                  </button>
+                </div>
               ) : (
                 <button
                   type="button"
@@ -4908,7 +5672,7 @@ function ContactsDirectoryApp() {
               </span>
               <button
                 type="button"
-                onClick={() => setShowAllMenuModal(false)}
+                onClick={closeSettingsCompletely}
                 className="settings-close-btn min-h-[48px] rounded-xl bg-[var(--app-primary-strong)] px-5 text-sm font-semibold text-[var(--app-on-accent)] hover:opacity-90"
               >
                 إغلاق
@@ -4918,28 +5682,30 @@ function ContactsDirectoryApp() {
         </div>
       )}
 
-      {/* Auth Gate Modal (Triggered on Protected Actions or Explicit Login) */}
+      {/* Auth Gate Modal (Triggered on Protected Actions, Explicit Login, or Switch Account) */}
       {showAuthModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 overflow-hidden overscroll-none"
           dir="rtl"
-          onClick={() => setShowAuthModal(false)}
+          onClick={() => (isSwitchingAccount ? closeSettingsCompletely() : setShowAuthModal(false))}
         >
           <div
             className="w-[90vw] max-w-full h-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xl text-right flex flex-col max-h-[90dvh] overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3 px-6 pt-5 pb-4 sm:px-7 border-b border-slate-200 dark:border-slate-700 shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="h-[2.5em] w-[2.5em] rounded-xl bg-[#E2ECE9] dark:bg-teal-950/60 flex items-center justify-center shrink-0">
-                  <Icon name="users" className="text-[#004D46] dark:text-teal-300" />
-                </div>
-                <h2 className="text-lg font-bold">دليل الدفعة 41 و40</h2>
+              <div className="flex items-center gap-3 min-w-0">
+                {isSwitchingAccount && hasSettingsBack && (
+                  <SettingsBackButton onClick={goBackInSettings} />
+                )}
+                <h2 className="text-lg font-bold truncate">
+                  {isSwitchingAccount ? 'تبديل الحساب' : 'دليل الدفعة 40 و41'}
+                </h2>
               </div>
               <button
                 type="button"
-                onClick={() => setShowAuthModal(false)}
-                className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                onClick={() => (isSwitchingAccount ? closeSettingsCompletely() : setShowAuthModal(false))}
+                className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
                 data-tooltip="إغلاق"
                 aria-label="إغلاق"
               >
@@ -4973,18 +5739,13 @@ function ContactsDirectoryApp() {
                     <Icon name="mail" size={20} className="h-5 w-5 text-amber-600 shrink-0" />
                     <span>توثيق البريد الإلكتروني</span>
                   </div>
-                  <p className="text-xs text-amber-900 leading-relaxed">
+                  <p className="text-xs text-amber-900 leading-relaxed break-words [overflow-wrap:anywhere]">
                     أرسلنا رابط التوثيق إلى بريدك الإلكتروني{' '}
-                    <strong dir="ltr">{auth.currentUser.email}</strong>. افتح الرسالة واضغط على الرابط لإكمال التوثيق.
+                    <strong dir="ltr" className="break-all">{auth.currentUser.email}</strong>. افتح الرسالة واضغط على الرابط لإكمال التوثيق.
                   </p>
                   <p className="text-xs text-amber-800 leading-relaxed">
                     <strong>ملاحظة:</strong> إذا لم تجد الرسالة في البريد الوارد، يرجى التحقق من مجلد الرسائل غير المرغوب فيها (Spam / Junk).
                   </p>
-                </div>
-
-                <div className="flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2.5 text-xs font-medium text-[#004D46]">
-                  <Icon name="refresh-cw" size={20} className="h-4 w-4 animate-spin shrink-0" />
-                  <span>جارٍ التحقق من حالة التوثيق تلقائياً كل 3 ثوانٍ...</span>
                 </div>
 
                 <button
@@ -5050,6 +5811,11 @@ function ContactsDirectoryApp() {
                   تسجيل الخروج والعودة لوضع الزائر
                 </button>
               </div>
+            ) : auth.currentUser && !account && (loadingProfile || signingInEmail || refreshingAccount) ? (
+              <div className="rounded-xl border border-teal-200 dark:border-teal-900/70 bg-teal-50/70 dark:bg-teal-950/30 p-5 flex items-center justify-center gap-2.5 text-sm font-semibold text-[#004D46] dark:text-teal-200">
+                <Icon name="refresh-cw" size={20} className="h-4 w-4 animate-spin shrink-0" />
+                <span>جارٍ تحميل بيانات الحساب من السحابة...</span>
+              </div>
             ) : auth.currentUser && !account ? (
               <div className="space-y-4">
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-2">
@@ -5100,6 +5866,14 @@ function ContactsDirectoryApp() {
                 onSubmit={handleSavedAccountPasswordSignIn}
                 onGoogleFallback={() => void handleGoogleSignIn()}
                 onBack={() => {
+                  if (
+                    isSwitchingAccountRef.current &&
+                    settingsStackRef.current.length > 0 &&
+                    settingsStackRef.current[settingsStackRef.current.length - 1].kind === 'switch_account'
+                  ) {
+                    goBackInSettings();
+                    return;
+                  }
                   setAuthError('');
                   setAuthSuccess('');
                   setLoginPassword('');
@@ -5118,7 +5892,13 @@ function ContactsDirectoryApp() {
                   setAuthSuccess('');
                   setLoginPassword('');
                   setAuthMode('login');
-                  setAuthViewMode('form');
+                  if (isSwitchingAccountRef.current) {
+                    openSettingsSubPage({ kind: 'switch_account', authViewMode: 'form' }, () =>
+                      setAuthViewMode('form')
+                    );
+                  } else {
+                    setAuthViewMode('form');
+                  }
                 }}
               />
             ) : (
@@ -5127,6 +5907,14 @@ function ContactsDirectoryApp() {
                   <button
                     type="button"
                     onClick={() => {
+                      if (
+                        isSwitchingAccountRef.current &&
+                        settingsStackRef.current.length > 0 &&
+                        settingsStackRef.current[settingsStackRef.current.length - 1].kind === 'switch_account'
+                      ) {
+                        goBackInSettings();
+                        return;
+                      }
                       setAuthError('');
                       setAuthSuccess('');
                       setAuthViewMode('auto');

@@ -9,26 +9,24 @@ const pkg = JSON.parse(
   fs.readFileSync(path.resolve(import.meta.dirname, 'package.json'), 'utf8')
 ) as { version?: string };
 
+const OFFICIAL_APP_URL = 'https://contacts-manager-70389.web.app';
+
+function resolveBuildProductionUrl(): string {
+  return OFFICIAL_APP_URL;
+}
+
 export default defineConfig(() => {
   return {
     define: {
       __APP_VERSION__: JSON.stringify(pkg.version || '1.0.0'),
-      __PRODUCTION_URL__: JSON.stringify(
-        process.env.PRODUCTION_URL ||
-          process.env.SHARED_APP_URL ||
-          process.env.VITE_PRODUCTION_URL ||
-          process.env.VITE_CLOUD_APP_URL ||
-          (process.env.APP_URL && !process.env.APP_URL.includes('ais-dev-')
-            ? process.env.APP_URL
-            : '')
-      ),
+      __PRODUCTION_URL__: JSON.stringify(resolveBuildProductionUrl()),
     },
     plugins: [
       react(),
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'robots.txt'],
+        includeAssets: ['robots.txt'],
         manifest: {
           id: '/',
           name: 'دليل الدفعة 40 و41',
@@ -41,26 +39,7 @@ export default defineConfig(() => {
           lang: 'ar',
           start_url: '/',
           scope: '/',
-          icons: [
-            {
-              src: '/pwa-192x192.png',
-              sizes: '192x192',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-maskable-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-          ],
+          icons: [],
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
@@ -90,36 +69,6 @@ export default defineConfig(() => {
           if ((isWebBuild || process.env.VITE_INCLUDE_SNAPSHOT !== 'true') && fs.existsSync(distSnapshot)) {
             fs.rmSync(distSnapshot, {force: true});
           }
-        },
-      },
-      {
-        name: 'exclude-native-sqlite-on-web',
-        apply: 'build',
-        enforce: 'pre',
-        resolveId(id: string) {
-          if (process.env.VITE_BUILD_TARGET === 'web') {
-            if (id === '@capacitor-community/sqlite' || id.startsWith('@capacitor-community/sqlite/')) {
-              return '\0capacitor-sqlite-web-stub';
-            }
-            if (
-              id === './sqliteAdapter' ||
-              id === './sqliteAdapter.ts' ||
-              id.endsWith('/sqliteAdapter') ||
-              id.endsWith('/sqliteAdapter.ts')
-            ) {
-              return '\0sqlite-adapter-web-stub';
-            }
-          }
-          return null;
-        },
-        load(id: string) {
-          if (id === '\0capacitor-sqlite-web-stub') {
-            return 'export const CapacitorSQLite = null;';
-          }
-          if (id === '\0sqlite-adapter-web-stub') {
-            return 'export function createSqliteAdapter() { throw new Error("SQLite adapter is disabled on web builds"); }';
-          }
-          return null;
         },
       },
       {

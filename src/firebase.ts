@@ -4,6 +4,7 @@ import {
   browserSessionPersistence,
   getAuth,
   GoogleAuthProvider,
+  indexedDBLocalPersistence,
   setPersistence,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
@@ -11,20 +12,29 @@ import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId || '(default)');
 export const auth = getAuth(app);
+auth.languageCode = 'ar';
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-// Apply persistence dynamically based on "Remember me" option (never stores passwords)
 export async function applyAuthPersistence(rememberMe: boolean): Promise<void> {
+  if (!rememberMe) {
+    try {
+      await setPersistence(auth, browserSessionPersistence);
+    } catch {
+      // Handled silently if restricted by browser storage mode
+    }
+    return;
+  }
   try {
-    await setPersistence(
-      auth,
-      rememberMe ? browserLocalPersistence : browserSessionPersistence
-    );
+    await setPersistence(auth, indexedDBLocalPersistence);
   } catch {
-    // Handled silently if restricted by storage mode
+    try {
+      await setPersistence(auth, browserLocalPersistence);
+    } catch {
+      // Handled silently if restricted by browser storage mode
+    }
   }
 }
 
@@ -216,37 +226,19 @@ export async function testConnection(): Promise<boolean> {
     return false;
   }
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await getDocFromServer(doc(db, 'meta', 'contacts'));
     return true;
   } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+      return false;
+    }
     if (isFirestoreOfflineError(error)) {
       return false;
     }
-    // Permission denied on test/connection still confirms live connectivity
     return true;
   }
 }
 
-declare const __PRODUCTION_URL__: string | undefined;
-
-function resolveCloudAppUrl(): string {
-  const envUrl =
-    import.meta.env?.VITE_PRODUCTION_URL ||
-    import.meta.env?.VITE_CLOUD_APP_URL ||
-    (typeof __PRODUCTION_URL__ !== 'undefined' ? __PRODUCTION_URL__ : '') ||
-    '';
-  if (envUrl.trim()) return envUrl.trim();
-  if (typeof window !== 'undefined' && window.location?.origin) {
-    const host = window.location.hostname || '';
-    const isLocalOrDev =
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host.startsWith('ais-dev-');
-    if (!isLocalOrDev && /^https?:\/\//i.test(window.location.origin)) {
-      return window.location.origin;
-    }
-  }
-  return '';
-}
-
-export const CLOUD_APP_URL = resolveCloudAppUrl();
+export const OFFICIAL_APP_URL = 'https://contacts-manager-70389.web.app';
+export const CLOUD_APP_URL = OFFICIAL_APP_URL;

@@ -282,33 +282,27 @@ export type ThemeGroupId = 'light' | 'dark';
 export type ThemeId =
   // Forest (2)
   | 'forest'
-  | 'forest_summer'
   | 'forest_royal_blue'
   // Ocean (1)
   | 'ocean'
-  // Light (3)
+  // Light (2)
   | 'light_stained_glass'
-  | 'light_paper'
   | 'light'
-  // Cherry (4)
+  // Cherry (3)
   | 'cherry_berry_red'
   | 'cherry_sunset_pink'
-  | 'cherry_pastel'
   | 'cherry_lavender'
-  // Sunset (5)
+  // Sunset (3)
   | 'sunset_sunrise'
   | 'sunset_autumn'
-  | 'sunset_gold'
-  | 'sunset_arabian'
   | 'sunset_coffee'
-  // Dark (7)
+  // Dark (6)
   | 'dark_volcanic'
   | 'dark_desert_night'
   | 'dark_lightning'
   | 'dark_royal'
   | 'dark'
-  | 'dark_neon'
-  | 'dark_moon';
+  | 'dark_neon';
 
 export type ContactViewMode = 'detailed' | 'classic';
 

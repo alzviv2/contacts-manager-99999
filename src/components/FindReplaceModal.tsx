@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Icon } from './Icon';
+import { SettingsBackButton } from './SettingsBackButton';
 import {
   buildContactPatchesFromSelections,
   FIND_REPLACE_SCOPE_OPTIONS,
@@ -33,6 +34,7 @@ interface FindReplaceModalProps {
   onOpenContact?: (contact: Contact) => void;
   onToast?: (msg: string) => void;
   onClose: () => void;
+  onBack?: () => void;
 }
 
 function renderHighlightedText(
@@ -78,6 +80,7 @@ export const FindReplaceModal: React.FC<FindReplaceModalProps> = ({
   onContactsUpdated,
   onToast,
   onClose,
+  onBack,
 }) => {
   const modalContainerRef = useRef<HTMLDivElement | null>(null);
   const controlsContainerRef = useRef<HTMLDivElement | null>(null);
@@ -377,6 +380,7 @@ export const FindReplaceModal: React.FC<FindReplaceModalProps> = ({
         {/* Fixed Header */}
         <div className="flex items-center justify-between border-b theme-border px-4 sm:px-6 py-3 sm:py-4 shrink-0 gap-3">
           <div className="flex items-center gap-3 min-w-0">
+            {onBack && <SettingsBackButton onClick={onBack} />}
             <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 flex items-center justify-center shrink-0">
               <Icon
                 name="replace"

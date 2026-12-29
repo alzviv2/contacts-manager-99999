@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icon';
+import { SettingsBackButton } from './SettingsBackButton';
 import {
   emptyEntireTrash,
   fetchTrashContacts,
@@ -20,6 +21,7 @@ interface TrashModalProps {
   onTrashCountChange?: (count: number) => void;
   onRestoredMany?: (restoredList: Contact[]) => void;
   onClose: () => void;
+  onBack?: () => void;
 }
 
 interface BulkGroupRowProps {
@@ -135,6 +137,7 @@ export const TrashModal: React.FC<TrashModalProps> = ({
   onTrashCountChange,
   onRestoredMany,
   onClose,
+  onBack,
 }) => {
   const canRestore = PermissionService.can(account, 'settings.trash');
   const canEmptyTrash = PermissionService.isSuperAdmin(account);
@@ -324,8 +327,11 @@ export const TrashModal: React.FC<TrashModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header: Title ONLY (no count) */}
-        <div className="sticky top-0 z-10 shrink-0 theme-surface flex items-center justify-between border-b theme-border px-5 py-3.5">
-          <h2 className="simplified-arabic-title text-lg font-bold">سلة المحذوفات</h2>
+        <div className="sticky top-0 z-10 shrink-0 theme-surface flex items-center justify-between border-b theme-border px-5 py-3.5 gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {onBack && <SettingsBackButton onClick={onBack} />}
+            <h2 className="simplified-arabic-title text-lg font-bold truncate">سلة المحذوفات</h2>
+          </div>
           <button
             type="button"
             onClick={onClose}

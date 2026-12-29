@@ -7,39 +7,17 @@ import type {
 } from '../types/contact';
 import type { SnapshotBundle } from './snapshotBundle';
 import { createIndexedDbAdapter } from './indexedDbAdapter';
-import {
-  isNativeSqliteRuntime,
-  type LocalStorageAdapter,
-  type SyncCollectionKey,
-} from './storageAdapter';
+import type { LocalStorageAdapter, SyncCollectionKey } from './storageAdapter';
 
 export type { SyncCollectionKey };
 
 const indexedDbAdapter: LocalStorageAdapter = createIndexedDbAdapter();
-let nativeAdapterPromise: Promise<LocalStorageAdapter> | null = null;
 
 /**
- * Selects the runtime storage adapter:
- * - Native Android (Capacitor APK): SQLite adapter (dynamically imported)
- * - Web browser (and VITE_BUILD_TARGET=web): IndexedDB adapter
+ * Web/PWA storage adapter backed by IndexedDB.
  */
 async function getActiveAdapter(): Promise<LocalStorageAdapter> {
-  if (!isNativeSqliteRuntime()) {
-    return indexedDbAdapter;
-  }
-  if (!nativeAdapterPromise) {
-    nativeAdapterPromise = import('./sqliteAdapter')
-      .then((mod) => mod.createSqliteAdapter())
-      .catch((err) => {
-        console.warn(
-          '[offlineDb] SQLite adapter failed to load, falling back to IndexedDB:',
-          err
-        );
-        nativeAdapterPromise = null;
-        return indexedDbAdapter;
-      });
-  }
-  return nativeAdapterPromise;
+  return indexedDbAdapter;
 }
 
 // ---------- Sync Metadata Helpers ----------

@@ -1,11 +1,19 @@
 import {
+  deleteField,
   doc,
   getDoc,
   serverTimestamp,
+  Timestamp,
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
-import type { Contact, PendingMutation, UserAccount } from '../types/contact';
+import type {
+  Contact,
+  ContactCustomField,
+  ContactSocialLinks,
+  PendingMutation,
+  UserAccount,
+} from '../types/contact';
 import {
   getPendingMutations,
   logTechnicalErrorSilently,
@@ -13,11 +21,12 @@ import {
   removePendingMutation,
   updatePendingMutation,
 } from './offlineDb';
+import { CONTACT_FIELD_LIMITS, validateContactPayloadLengths } from './syncMerge';
 
 export const MAX_RETRY_ATTEMPTS = 8;
 const RETRY_BASE_DELAY_MS = 5000;
-const RETRY_MAX_DELAY_MS = 5 * 60 * 1000; // 5 minutes
-const ACCOUNT_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const RETRY_MAX_DELAY_MS = 5 * 60 * 1000;
+const ACCOUNT_CACHE_TTL_MS = 5 * 60 * 1000;
 
 export function computeRetryDelayMs(attempt: number): number {
   const safeAttempt = Math.max(0, Math.floor(attempt));
@@ -36,7 +45,7 @@ export function generateSafeId(prefix = 'c'): string {
   return `${prefix}_${rand}`;
 }
 
-async function reverifyActiveAccount(uid: string, _email: string | null): Promise<UserAccount | null> {
+async function reverifyActiveAccount(uid: string): Promise<UserAccount | null> {
   const now = Date.now();
   if (
     cachedAccountInfo &&
@@ -80,30 +89,83 @@ function mergePhonesPreservingOrder(existing: string[], incoming: string[]): str
     seen.add(trimmed);
     result.push(trimmed);
   }
-  return result.slice(0, 20);
+  return result.slice(0, CONTACT_FIELD_LIMITS.phonesMax);
 }
 
-async function applyMutationToFirestore(
+function toMillisSafe(val: unknown): number {
+  if (val instanceof Timestamp) return val.toMillis();
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (
+    val &&
+    typeof val === 'object' &&
+    'toMillis' in val &&
+    typeof (val as { toMillis: () => number }).toMillis === 'function'
+  ) {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  return Date.now();
+}
+
+function cleanSocialMapStrict(raw: unknown): ContactSocialLinks | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const cleaned: ContactSocialLinks = {};
+  if (typeof obj.email === 'string' && obj.email.trim()) cleaned.email = obj.email.trim();
+  if (typeof obj.whatsapp === 'string' && obj.whatsapp.trim()) cleaned.whatsapp = obj.whatsapp.trim();
+  if (typeof obj.facebook === 'string' && obj.facebook.trim()) cleaned.facebook = obj.facebook.trim();
+  if (typeof obj.instagram === 'string' && obj.instagram.trim()) cleaned.instagram = obj.instagram.trim();
+  return Object.keys(cleaned).length > 0 ? cleaned : undefined;
+}
+
+function cleanCustomFieldsStrict(raw: unknown): ContactCustomField[] {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: ContactCustomField[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const label = String(obj.label ?? '').trim();
+    if (!label) continue;
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push({ label, value: String(obj.value ?? '').trim() });
+  }
+  return cleaned;
+}
+
+export async function applyMutationToFirestore(
   mutation: PendingMutation,
   account: UserAccount
 ): Promise<void> {
-  if (account.role === 'user') {
-    // Regular users cannot directly mutate master collections per Firestore security rules
-    return;
-  }
+  if (!account.active || (account.role !== 'admin' && account.role !== 'super_admin')) return;
 
   if (mutation.type === 'district_create') {
     const ref = doc(db, 'districts', mutation.targetId);
     const snap = await getDoc(ref);
     if (!snap.exists()) {
-      const distCountry = String(mutation.payload.country || '').trim().slice(0, 100);
+      const distCountry = String(mutation.payload.country ?? '').trim();
+      const governorate = String(mutation.payload.governorate ?? '').trim();
+      const name = String(mutation.payload.name ?? '').trim();
+      if (!name) {
+        throw new Error('اسم المنطقة مطلوب ولا يمكن أن يكون فارغاً.');
+      }
+      if (name.length > CONTACT_FIELD_LIMITS.district) {
+        throw new Error(`اسم المنطقة يتجاوز الحد الأقصى المسموح (${CONTACT_FIELD_LIMITS.district} حرف).`);
+      }
+      if (governorate.length > CONTACT_FIELD_LIMITS.governorate) {
+        throw new Error(`اسم المحافظة يتجاوز الحد الأقصى المسموح (${CONTACT_FIELD_LIMITS.governorate} حرف).`);
+      }
+      if (distCountry.length > CONTACT_FIELD_LIMITS.country) {
+        throw new Error(`اسم الدولة يتجاوز الحد الأقصى المسموح (${CONTACT_FIELD_LIMITS.country} حرف).`);
+      }
       const entryType = mutation.payload.entryType === 'governorate' ? 'governorate' : 'district';
       const batch = writeBatch(db);
       batch.set(ref, {
         id: mutation.targetId,
         ...(distCountry ? { country: distCountry } : {}),
-        governorate: String(mutation.payload.governorate || '').slice(0, 100),
-        name: String(mutation.payload.name || '').slice(0, 120),
+        governorate,
+        name,
         entryType,
         createdBy: account.uid,
         createdAt: serverTimestamp(),
@@ -125,12 +187,24 @@ async function applyMutationToFirestore(
 
   if (mutation.type === 'create' && !existingSnap.exists()) {
     const p = mutation.payload as Partial<Contact>;
-    const customFields = Array.isArray(p.customFields)
-      ? p.customFields
-          .filter((cf) => cf && typeof cf.label === 'string' && cf.label.trim())
-          .map((cf) => ({ label: cf.label.trim().slice(0, 120), value: String(cf.value ?? '').trim().slice(0, 500) }))
-          .slice(0, 50)
-      : [];
+    validateContactPayloadLengths({
+      id: mutation.targetId,
+      name: p.name,
+      batchNumber: p.batchNumber,
+      country: p.country,
+      governorate: p.governorate,
+      district: p.district,
+      subDistrict: p.subDistrict,
+      village: p.village,
+      street: p.street,
+      block: p.block,
+      phones: p.phones,
+      normalizedPhones: p.normalizedPhones,
+      social: p.social,
+      customFields: p.customFields,
+    });
+    const cleanSocial = cleanSocialMapStrict(p.social);
+    const cleanCustomFields = cleanCustomFieldsStrict(p.customFields);
     const batch = writeBatch(db);
     batch.set(ref, {
       id: mutation.targetId,
@@ -143,10 +217,12 @@ async function applyMutationToFirestore(
       village: String(p.village || '').trim(),
       street: String(p.street || '').trim(),
       block: String(p.block || '').trim(),
-      ...(p.social ? { social: p.social } : {}),
-      ...(customFields.length > 0 ? { customFields } : {}),
-      phones: Array.isArray(p.phones) ? p.phones.slice(0, 20) : [],
-      normalizedPhones: Array.isArray(p.normalizedPhones) ? p.normalizedPhones.slice(0, 20) : [],
+      ...(cleanSocial ? { social: cleanSocial } : {}),
+      ...(cleanCustomFields.length > 0 ? { customFields: cleanCustomFields } : {}),
+      phones: Array.isArray(p.phones) ? p.phones.map((ph) => String(ph).trim()) : [],
+      normalizedPhones: Array.isArray(p.normalizedPhones)
+        ? p.normalizedPhones.map((ph) => String(ph).trim())
+        : [],
       version: 1,
       createdBy: account.uid,
       updatedBy: account.uid,
@@ -167,6 +243,32 @@ async function applyMutationToFirestore(
     const serverData = existingSnap.data() as Record<string, unknown>;
     const serverVersion = typeof serverData.version === 'number' ? serverData.version : 1;
     const p = mutation.payload as Partial<Contact>;
+    const resolvedName = String(p.name ?? serverData.name ?? '').trim();
+    const resolvedBatchNumber = String(p.batchNumber ?? serverData.batchNumber ?? '').trim();
+    const resolvedCountry = String(p.country ?? serverData.country ?? '').trim();
+    const resolvedGovernorate = String(p.governorate ?? serverData.governorate ?? '').trim();
+    const resolvedDistrict = String(p.district ?? serverData.district ?? '').trim();
+    const resolvedSubDistrict = String(p.subDistrict ?? serverData.subDistrict ?? '').trim();
+    const resolvedVillage = String(p.village ?? serverData.village ?? '').trim();
+    const resolvedStreet = String(p.street ?? serverData.street ?? '').trim();
+    const resolvedBlock = String(p.block ?? serverData.block ?? '').trim();
+
+    validateContactPayloadLengths({
+      id: mutation.targetId,
+      name: resolvedName,
+      batchNumber: resolvedBatchNumber,
+      country: resolvedCountry,
+      governorate: resolvedGovernorate,
+      district: resolvedDistrict,
+      subDistrict: resolvedSubDistrict,
+      village: resolvedVillage,
+      street: resolvedStreet,
+      block: resolvedBlock,
+      phones: p.phones,
+      normalizedPhones: p.normalizedPhones,
+      social: p.social,
+      customFields: p.customFields,
+    });
 
     const isConflict = serverVersion > mutation.baseVersion;
     const mergedPhones = isConflict
@@ -175,9 +277,10 @@ async function applyMutationToFirestore(
           Array.isArray(p.phones) ? p.phones : []
         )
       : Array.isArray(p.phones)
-      ? p.phones.slice(0, 20)
+      ? p.phones.map((ph) => String(ph).trim())
+      : Array.isArray(serverData.phones)
+      ? (serverData.phones as string[])
       : [];
-
     const mergedNormalized = isConflict
       ? mergePhonesPreservingOrder(
           Array.isArray(serverData.normalizedPhones)
@@ -186,36 +289,42 @@ async function applyMutationToFirestore(
           Array.isArray(p.normalizedPhones) ? p.normalizedPhones : []
         )
       : Array.isArray(p.normalizedPhones)
-      ? p.normalizedPhones.slice(0, 20)
+      ? p.normalizedPhones.map((ph) => String(ph).trim())
+      : Array.isArray(serverData.normalizedPhones)
+      ? (serverData.normalizedPhones as string[])
       : [];
+
+    const hasIncomingSocial = p.social !== undefined;
+    const nextSocial = hasIncomingSocial
+      ? cleanSocialMapStrict(p.social)
+      : cleanSocialMapStrict(serverData.social);
+    const hasIncomingCustomFields = p.customFields !== undefined;
+    const nextCustomFields = hasIncomingCustomFields
+      ? cleanCustomFieldsStrict(p.customFields)
+      : cleanCustomFieldsStrict(serverData.customFields);
 
     const nextVersion = serverVersion + 1;
-    const nextCountry = (p.country ?? String(serverData.country || '')).trim();
-    const nextBlock = (p.block ?? String(serverData.block || '')).trim();
-    const nextSocial = p.social ?? (serverData.social as Contact['social'] | undefined);
-    const rawCustom = p.customFields !== undefined
-      ? p.customFields
-      : Array.isArray(serverData.customFields)
-      ? (serverData.customFields as Contact['customFields'])
-      : [];
-    const nextCustomFields = (rawCustom || [])
-      .filter((cf) => cf && typeof cf.label === 'string' && cf.label.trim())
-      .map((cf) => ({ label: cf.label.trim().slice(0, 120), value: String(cf.value ?? '').trim().slice(0, 500) }))
-      .slice(0, 50);
-
     const batch = writeBatch(db);
     batch.update(ref, {
-      name: (p.name ?? String(serverData.name || '')).trim() || String(serverData.name || ''),
-      batchNumber: (p.batchNumber ?? String(serverData.batchNumber || '')).trim(),
-      country: nextCountry,
-      governorate: (p.governorate ?? String(serverData.governorate || '')).trim(),
-      district: (p.district ?? String(serverData.district || '')).trim(),
-      subDistrict: (p.subDistrict ?? String(serverData.subDistrict || '')).trim(),
-      village: (p.village ?? String(serverData.village || '')).trim(),
-      street: (p.street ?? String(serverData.street || '')).trim(),
-      block: nextBlock,
-      ...(nextSocial ? { social: nextSocial } : {}),
-      customFields: nextCustomFields,
+      name: resolvedName,
+      batchNumber: resolvedBatchNumber,
+      country: resolvedCountry,
+      governorate: resolvedGovernorate,
+      district: resolvedDistrict,
+      subDistrict: resolvedSubDistrict,
+      village: resolvedVillage,
+      street: resolvedStreet,
+      block: resolvedBlock,
+      ...(hasIncomingSocial
+        ? { social: nextSocial ?? deleteField() }
+        : nextSocial
+        ? { social: nextSocial }
+        : {}),
+      ...(hasIncomingCustomFields
+        ? { customFields: nextCustomFields.length > 0 ? nextCustomFields : deleteField() }
+        : nextCustomFields.length > 0
+        ? { customFields: nextCustomFields }
+        : {}),
       phones: mergedPhones,
       normalizedPhones: mergedNormalized,
       updatedBy: account.uid,
@@ -230,17 +339,18 @@ async function applyMutationToFirestore(
     );
     await batch.commit();
 
+    const nowMs = Date.now();
     await putCachedContact({
       id: mutation.targetId,
-      name: (p.name ?? String(serverData.name || '')).trim() || String(serverData.name || ''),
-      batchNumber: (p.batchNumber ?? String(serverData.batchNumber || '')).trim(),
-      country: nextCountry,
-      governorate: (p.governorate ?? String(serverData.governorate || '')).trim(),
-      district: (p.district ?? String(serverData.district || '')).trim(),
-      subDistrict: (p.subDistrict ?? String(serverData.subDistrict || '')).trim(),
-      village: (p.village ?? String(serverData.village || '')).trim(),
-      street: (p.street ?? String(serverData.street || '')).trim(),
-      block: nextBlock,
+      name: resolvedName,
+      batchNumber: resolvedBatchNumber,
+      country: resolvedCountry,
+      governorate: resolvedGovernorate,
+      district: resolvedDistrict,
+      subDistrict: resolvedSubDistrict,
+      village: resolvedVillage,
+      street: resolvedStreet,
+      block: resolvedBlock,
       ...(nextSocial ? { social: nextSocial } : {}),
       ...(nextCustomFields.length > 0 ? { customFields: nextCustomFields } : {}),
       phones: mergedPhones,
@@ -248,9 +358,13 @@ async function applyMutationToFirestore(
       version: nextVersion,
       createdBy: String(serverData.createdBy || account.uid),
       updatedBy: account.uid,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      ...(typeof p.deleted === 'boolean' ? { deleted: p.deleted } : {}),
+      createdAt: toMillisSafe(serverData.createdAt),
+      updatedAt: nowMs,
+      ...(typeof p.deleted === 'boolean'
+        ? { deleted: p.deleted }
+        : serverData.deleted === true
+        ? { deleted: true }
+        : {}),
     });
   }
 }
@@ -291,15 +405,12 @@ async function flushPendingMutationsSilently(): Promise<void> {
       return;
     }
 
-    const account = await reverifyActiveAccount(user.uid, user.email);
-    if (!account || !account.active) {
-      return;
-    }
+    const account = await reverifyActiveAccount(user.uid);
+    if (!account || !account.active) return;
 
     for (const item of retryable) {
       try {
         await applyMutationToFirestore(item, account);
-        // Remove local queue entry ONLY after confirmed cloud write
         await removePendingMutation(item.id);
       } catch (err) {
         hadFailure = true;
@@ -333,9 +444,7 @@ async function flushPendingMutationsSilently(): Promise<void> {
 }
 
 export function startSilentBackgroundSync(): () => void {
-  if (syncListenersRegistered) {
-    return () => {};
-  }
+  if (syncListenersRegistered) return () => {};
   syncListenersRegistered = true;
 
   const handleOnline = () => {
@@ -348,8 +457,6 @@ export function startSilentBackgroundSync(): () => void {
   };
 
   window.addEventListener('online', handleOnline);
-
-  // Trigger initial check silently without fixed polling loop
   if (navigator.onLine) {
     void flushPendingMutationsSilently();
   }

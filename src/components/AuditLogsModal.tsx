@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Icon } from './Icon';
+import { SettingsBackButton } from './SettingsBackButton';
 import { clearAuditLogs, fetchAuditLogs, revertAuditOperation } from '../services/firestoreService';
 import type { AuditAction, AuditLog, UserAccount } from '../types/contact';
 
 interface AuditLogsModalProps {
   account?: UserAccount | null;
   onClose: () => void;
+  onBack?: () => void;
 }
 
 const FILTER_ACTION_LABELS: Partial<Record<AuditAction, string>> = {
@@ -84,7 +86,7 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   app_update_deactivate: 'إيقاف إشعار التحديث',
 };
 
-export const AuditLogsModal: React.FC<AuditLogsModalProps> = ({ account, onClose }) => {
+export const AuditLogsModal: React.FC<AuditLogsModalProps> = ({ account, onClose, onBack }) => {
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchText, setSearchText] = useState('');
@@ -147,7 +149,7 @@ export const AuditLogsModal: React.FC<AuditLogsModalProps> = ({ account, onClose
     });
   }, [logs, searchText, actionFilter]);
 
-  const canRevert = account && (account.role === 'admin' || account.role === 'super_admin');
+  const canRevert = Boolean(account && account.active && account.role === 'super_admin');
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4" dir="rtl">
@@ -162,8 +164,9 @@ export const AuditLogsModal: React.FC<AuditLogsModalProps> = ({ account, onClose
           >
             <Icon name="x" className="h-5 w-5" />
           </button>
-          <div>
-            <h2 className="text-lg font-bold">سجل النشاط</h2>
+          <div className="flex items-center gap-2.5 min-w-0">
+            {onBack && <SettingsBackButton onClick={onBack} />}
+            <h2 className="text-lg font-bold truncate">سجل النشاط</h2>
           </div>
           <div className="flex items-center gap-2">
             {logs.length > 0 && account?.role === 'super_admin' && (

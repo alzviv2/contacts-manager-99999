@@ -77,7 +77,7 @@ function isAmanatCapitalGov(rawGov: string, rawCountry: string): boolean {
 
 export const ContactFormModal: React.FC<ContactFormModalProps> = ({
   initialContact,
-  userRole = 'admin',
+  userRole = 'user',
   forceRequestMode = false,
   customDistricts,
   geoNodes = [],

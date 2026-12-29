@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Icon } from './Icon';
+import { SettingsBackButton } from './SettingsBackButton';
 import {
   getDisplayCountryName,
   getDistrictsForLocation,
@@ -71,6 +72,7 @@ interface ImportModalProps {
   geoNodes?: GeoLocationNode[];
   onImportedContacts?: (saved: Contact[]) => void;
   onClose: () => void;
+  onBack?: () => void;
 }
 
 export const ImportModal: React.FC<ImportModalProps> = ({
@@ -79,6 +81,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   geoNodes = [],
   onImportedContacts,
   onClose,
+  onBack,
 }) => {
   const [importMode, setImportMode] = useState<ImportMode>('bulk');
   const [batchNumber, setBatchNumber] = useState('');
@@ -796,9 +799,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       dir="rtl"
     >
       <div className="theme-surface w-[90vw] max-w-full h-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl my-2 sm:my-4 flex flex-col max-h-[90dvh]">
-        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 px-4 sm:px-6 py-3.5 sm:py-4 shrink-0">
-          <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
+        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 px-4 sm:px-6 py-3.5 sm:py-4 shrink-0 gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {onBack && <SettingsBackButton onClick={onBack} />}
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 truncate">
               استيراد جهات الاتصال
             </h2>
           </div>

@@ -46,7 +46,7 @@ export const THEME_GROUPS: ThemeGroupDefinition[] = [
     id: 'light',
     nameAr: 'فاتح',
     nameEn: 'Light',
-    descriptionAr: 'مجموعة الأنماط الفاتحة والملونة (16 نمطًا)',
+    descriptionAr: 'مجموعة الأنماط الفاتحة والملونة (11 نمطًا)',
     defaultThemeId: 'light',
   },
   {
@@ -114,7 +114,7 @@ function makeTheme(
 
 export const THEME_DEFINITIONS: ThemeDefinition[] = [
   // ==========================================
-  // 1. فاتح (Light) — 16 نمطًا
+  // 1. فاتح (Light) — 11 نمطًا
   // ==========================================
   makeTheme('light_stained_glass', 'light', 'الزجاج الملون', 'Stained Glass', false, {
     bg: '#f5f3ff',
@@ -125,17 +125,6 @@ export const THEME_DEFINITIONS: ThemeDefinition[] = [
     text: '#1e1b4b',
     textMuted: '#4338ca',
     border: '#f59e0b',
-    onAccent: '#ffffff',
-  }),
-  makeTheme('light_paper', 'light', 'الورق', 'Paper', false, {
-    bg: '#faf7f2',
-    surface: '#ffffff',
-    elevated: '#f0e9df',
-    accent: '#57534e',
-    accentSoft: '#e7e5e4',
-    text: '#1c1917',
-    textMuted: '#57534e',
-    border: '#a8a29e',
     onAccent: '#ffffff',
   }),
   makeTheme('light', 'light', 'النهاري الفاتح', 'Light', false, {
@@ -171,17 +160,6 @@ export const THEME_DEFINITIONS: ThemeDefinition[] = [
     border: '#e879f9',
     onAccent: '#ffffff',
   }),
-  makeTheme('cherry_pastel', 'light', 'الباستيل', 'Pastel', false, {
-    bg: '#fdfbf7',
-    surface: '#ffffff',
-    elevated: '#f3e8ff',
-    accent: '#7c3aed',
-    accentSoft: '#fce7f3',
-    text: '#312e81',
-    textMuted: '#6b7280',
-    border: '#fbcfe8',
-    onAccent: '#ffffff',
-  }),
   makeTheme('cherry_lavender', 'light', 'اللافندر', 'Lavender', false, {
     bg: '#faf5ff',
     surface: '#ffffff',
@@ -213,28 +191,6 @@ export const THEME_DEFINITIONS: ThemeDefinition[] = [
     text: '#431407',
     textMuted: '#7c2d12',
     border: '#ea580c',
-    onAccent: '#ffffff',
-  }),
-  makeTheme('sunset_gold', 'light', 'الذهبي', 'Gold', false, {
-    bg: '#fffbeb',
-    surface: '#ffffff',
-    elevated: '#fef3c7',
-    accent: '#b45309',
-    accentSoft: '#fde68a',
-    text: '#451a03',
-    textMuted: '#78350f',
-    border: '#d97706',
-    onAccent: '#ffffff',
-  }),
-  makeTheme('sunset_arabian', 'light', 'العربي التقليدي', 'Traditional Arabic', false, {
-    bg: '#fefce8',
-    surface: '#ffffff',
-    elevated: '#fef08a',
-    accent: '#854d0e',
-    accentSoft: '#fde047',
-    text: '#422006',
-    textMuted: '#713f12',
-    border: '#ca8a04',
     onAccent: '#ffffff',
   }),
   makeTheme('sunset_coffee', 'light', 'القهوة', 'Coffee', false, {
@@ -281,20 +237,9 @@ export const THEME_DEFINITIONS: ThemeDefinition[] = [
     border: '#4ade80',
     onAccent: '#ffffff',
   }),
-  makeTheme('forest_summer', 'light', 'الصيفي', 'Summer', false, {
-    bg: '#fefce8',
-    surface: '#ffffff',
-    elevated: '#fef9c3',
-    accent: '#0d9488',
-    accentSoft: '#ccfbf1',
-    text: '#134e4a',
-    textMuted: '#115e59',
-    border: '#2dd4bf',
-    onAccent: '#ffffff',
-  }),
 
   // ==========================================
-  // 2. داكن (Dark) — 7 أنماط
+  // 2. داكن (Dark) — 6 أنماط
   // ==========================================
   makeTheme('dark_volcanic', 'dark', 'البركاني', 'Volcanic', true, {
     bg: '#18181b',
@@ -362,17 +307,6 @@ export const THEME_DEFINITIONS: ThemeDefinition[] = [
     border: '#00f5d4',
     onAccent: '#000000',
   }),
-  makeTheme('dark_moon', 'dark', 'القمر', 'Moon', true, {
-    bg: '#18181b',
-    surface: '#27272a',
-    elevated: '#3f3f46',
-    accent: '#e4e4e7',
-    accentSoft: '#52525b',
-    text: '#fafafa',
-    textMuted: '#d4d4d8',
-    border: '#e4e4e7',
-    onAccent: '#18181b',
-  }),
 ];
 
 export const VALID_THEME_IDS = new Set<ThemeId>(THEME_DEFINITIONS.map((t) => t.id));
@@ -382,7 +316,11 @@ export function getThemesByGroup(groupId: ThemeGroupId): ThemeDefinition[] {
 }
 
 export function getThemeDefinition(themeId: ThemeId): ThemeDefinition {
-  return THEME_DEFINITIONS.find((t) => t.id === themeId) || THEME_DEFINITIONS.find((t) => t.id === 'light')!;
+  return (
+    THEME_DEFINITIONS.find((t) => t.id === themeId) ||
+    THEME_DEFINITIONS.find((t) => t.id === 'light') ||
+    THEME_DEFINITIONS[0]
+  );
 }
 
 export function getThemeGroupForTheme(themeId: ThemeId): ThemeGroupId {

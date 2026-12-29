@@ -22,7 +22,7 @@ interface ContactCardProps {
   onCopiedToast?: (msg: string) => void;
 }
 
-export const ContactCard: React.FC<ContactCardProps> = ({
+const ContactCardComponent: React.FC<ContactCardProps> = ({
   contact,
   fontSize,
   cardDensity,
@@ -203,6 +203,7 @@ export const ContactCard: React.FC<ContactCardProps> = ({
               <Icon
                 name="star"
                 size={20}
+                fill={isFavorite ? 'currentColor' : 'none'}
                 className={`transition-transform duration-150 ${isFavorite ? 'scale-95 origin-center text-[#FFC107]' : 'text-slate-400 dark:text-slate-500'}`}
               />
             </button>
@@ -218,7 +219,7 @@ export const ContactCard: React.FC<ContactCardProps> = ({
               data-tooltip="عرض جهات الاتصال"
               aria-label="عرض جهات الاتصال"
             >
-              <Icon name="user-eye" size={20} />
+              <Icon name="eye" size={20} />
             </button>
           </div>
         </div>
@@ -341,3 +342,6 @@ export const ContactCard: React.FC<ContactCardProps> = ({
     </article>
   );
 };
+
+export const ContactCard = React.memo(ContactCardComponent);
+ContactCard.displayName = 'ContactCard';

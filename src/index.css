@@ -582,6 +582,11 @@ svg {
   color: var(--accent);
 }
 
+.card-action-icon-btn.is-favorite svg {
+  fill: currentColor;
+  stroke: currentColor;
+}
+
 .home-pin-icon-wrap {
   width: 1.4em;
   height: 1.4em;

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Icon } from './Icon';
+import { SettingsBackButton } from './SettingsBackButton';
 import {
   ADDRESS_FIELD_LABELS_AR,
   ADDRESS_FIELD_ORDER,
@@ -31,6 +32,7 @@ interface DuplicateAddressesModalProps {
   onContactsUpdated: (updatedContacts: Contact[]) => void;
   onToast?: (msg: string) => void;
   onClose: () => void;
+  onBack?: () => void;
 }
 
 export const DuplicateAddressesModal: React.FC<DuplicateAddressesModalProps> = ({
@@ -41,6 +43,7 @@ export const DuplicateAddressesModal: React.FC<DuplicateAddressesModalProps> = (
   onContactsUpdated,
   onToast,
   onClose,
+  onBack,
 }) => {
   const isAuthorizedAdmin = PermissionService.can(
     account,
@@ -335,6 +338,7 @@ export const DuplicateAddressesModal: React.FC<DuplicateAddressesModalProps> = (
         {/* Header */}
         <div className="flex items-center justify-between border-b theme-border px-5 sm:px-6 py-4 shrink-0 gap-3">
           <div className="flex items-center gap-3 min-w-0">
+            {onBack && <SettingsBackButton onClick={onBack} />}
             <div className="h-10 w-10 rounded-xl bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 flex items-center justify-center shrink-0">
               <Icon name="sparkles" className="h-5 w-5 text-[#004D46] dark:text-teal-300" />
             </div>

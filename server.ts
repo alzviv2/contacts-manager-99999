@@ -6,12 +6,10 @@ import express, { type NextFunction, type Request, type Response } from 'express
 
 const rawPort = Number(process.env.PORT);
 const PORT = Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65535 ? rawPort : 3000;
-const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_REQUESTS = 120;
 
 function resolveCanonicalHttpsHost(rawAppUrl: string | undefined): string | null {
   const trimmed = (rawAppUrl || '').trim();
-  if (!trimmed || trimmed === 'MY_APP_URL') return null;
+  if (!trimmed) return null;
   try {
     const parsed = new URL(trimmed);
     return parsed.host || null;
@@ -55,8 +53,7 @@ export function createApp() {
         proto !== 'https' &&
         canonicalHost &&
         !canonicalHost.startsWith('localhost') &&
-        !canonicalHost.startsWith('127.0.0.1') &&
-        (!canonicalHost.startsWith('ais-dev-') || req.hostname === canonicalHost.split(':')[0])
+        !canonicalHost.startsWith('127.0.0.1')
       ) {
         res.redirect(301, `https://${canonicalHost}${req.originalUrl}`);
         return;
@@ -65,56 +62,12 @@ export function createApp() {
     next();
   });
 
-  // In-memory rate limiter: limited protection that resets on server restart;
-  // requires shared storage (such as Redis) if running multiple server instances.
-  const apiHits = new Map<string, { count: number; resetAt: number }>();
-  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
-    const now = Date.now();
-    const ip = req.ip || 'unknown';
-    const current = apiHits.get(ip);
-    if (!current || now >= current.resetAt) {
-      apiHits.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
-      if (apiHits.size > 5000) {
-        for (const [key, entry] of apiHits.entries()) {
-          if (now >= entry.resetAt) apiHits.delete(key);
-        }
-      }
-      next();
-      return;
-    }
-    current.count += 1;
-    if (current.count > RATE_LIMIT_MAX_REQUESTS) {
-      res.status(429).json({ error: 'تم تجاوز الحد المسموح للطلبات، يرجى المحاولة لاحقاً.' });
-      return;
-    }
-    next();
-  });
-
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
   });
 
-  app.all(
-    [
-      '/api/contacts',
-      '/api/contacts/*',
-      '/api/trash',
-      '/api/trash/*',
-      '/api/change-requests',
-      '/api/change-requests/*',
-      '/api/documents',
-      '/api/documents/*',
-    ],
-    (_req: Request, res: Response) => {
-      res.status(403).json({
-        error:
-          'غير مصرح بتعديل أو حذف جهات الاتصال عبر واجهة API مباشرة؛ يجب إتمام جميع الطلبات عبر نظام المراجعة والموافقة المعتمد.',
-      });
-    }
-  );
-
   app.all('/api/*', (_req: Request, res: Response) => {
-    res.status(404).json({ error: 'نقطة النهاية غير موجودة' });
+    res.status(404).json({ error: 'Not Found' });
   });
 
   return app;

@@ -11,7 +11,6 @@ export type PermissionKey =
   | 'settings.duplicate_addresses'
   | 'settings.global_duplicates'
   | 'settings.find_replace'
-  | 'settings.snapshot_bundle'
   | 'settings.cloud_web'
   | 'settings.check_updates'
   | 'settings.accounts'
@@ -27,6 +26,7 @@ interface SettingPermissionDefinition {
   section: PermissionSectionId;
   keywords: string;
   superAdminOnly?: boolean;
+  adminOnly?: boolean;
   hiddenFromMenuList?: boolean;
 }
 
@@ -57,6 +57,7 @@ const SETTING_PERMISSION_DEFINITIONS: SettingPermissionDefinition[] = [
     description: 'مراجعة ومتابعة طلبات الإضافة والتعديل والحذف',
     section: 'navigation',
     keywords: 'طلبات التعديل الحذف الإضافة مراجعة اعتماد قبول رفض معلقة',
+    adminOnly: true,
   },
   {
     key: 'settings.export',
@@ -114,13 +115,6 @@ const SETTING_PERMISSION_DEFINITIONS: SettingPermissionDefinition[] = [
     superAdminOnly: true,
   },
   {
-    key: 'settings.snapshot_bundle',
-    title: 'تجهيز لقطة للبناء',
-    description: 'تصدير لقطة محلية snapshot.json للتطبيق المثبّت',
-    section: 'admin',
-    keywords: 'لقطة بناء snapshot محلي sqlite',
-  },
-  {
     key: 'settings.cloud_web',
     title: 'فتح الموقع السحابي',
     description: 'الانتقال إلى النسخة السحابية للتطبيق في المتصفح',
@@ -161,10 +155,10 @@ const SETTING_PERMISSION_DEFINITIONS: SettingPermissionDefinition[] = [
   },
   {
     key: 'settings.manual_sync',
-    title: 'مزامنة الآن',
+    title: 'مزامنة الدليل الآن',
     description: 'تشغيل مزامنة يدوية مع قاعدة البيانات السحابية',
     section: 'admin',
-    keywords: 'مزامنة الآن سحابة تنشيط إعادة تحميل sync',
+    keywords: 'مزامنة الدليل الآن مزامنة الآن سحابة تنشيط إعادة تحميل sync',
   },
   {
     key: 'settings.search',
@@ -186,15 +180,22 @@ const ALL_PERMISSION_KEY_SET = new Set<PermissionKey>(ALL_PERMISSION_KEYS);
 export const ASSIGNABLE_PERMISSION_DEFINITIONS: SettingPermissionDefinition[] =
   SETTING_PERMISSION_DEFINITIONS.filter((d) => !d.superAdminOnly);
 
+export function getAssignablePermissionsForTargetRole(
+  role: 'user' | 'admin'
+): SettingPermissionDefinition[] {
+  return ASSIGNABLE_PERMISSION_DEFINITIONS.filter(
+    (d) => !d.adminOnly || role === 'admin'
+  );
+}
+
 export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, PermissionKey[]> = {
-  user: ['settings.change_requests', 'settings.export', 'settings.check_updates'],
+  user: ['settings.export', 'settings.check_updates'],
   admin: [
     'settings.change_requests',
     'settings.export',
     'settings.check_updates',
     'settings.trash',
     'settings.manual_sync',
-    'settings.snapshot_bundle',
   ],
   super_admin: [...ALL_PERMISSION_KEYS],
 };
@@ -379,10 +380,17 @@ class PermissionServiceImpl {
     } else {
       raw = this.getEffectiveRolePermissions(account.role);
     }
-    const superAdminOnlyKeys = new Set(
-      SETTING_PERMISSION_DEFINITIONS.filter((d) => d.superAdminOnly).map((d) => d.key)
+    const isAdminOrSuper = Boolean(
+      account &&
+        account.active &&
+        (account.role === 'admin' || account.role === 'super_admin')
     );
-    return raw.filter((k) => !superAdminOnlyKeys.has(k));
+    const restrictedKeys = new Set(
+      SETTING_PERMISSION_DEFINITIONS.filter(
+        (d) => d.superAdminOnly || (d.adminOnly && !isAdminOrSuper)
+      ).map((d) => d.key)
+    );
+    return raw.filter((k) => !restrictedKeys.has(k));
   }
 
   can(account: UserAccount | null | undefined, key: PermissionKey): boolean {
@@ -394,6 +402,12 @@ class PermissionServiceImpl {
     }
     const def = SETTING_PERMISSION_DEFINITIONS.find((d) => d.key === key);
     if (def?.superAdminOnly) {
+      return false;
+    }
+    if (
+      def?.adminOnly &&
+      (!account || (account.role !== 'admin' && account.role !== 'super_admin'))
+    ) {
       return false;
     }
     const allowed = this.getAllowedKeysForAccount(account);

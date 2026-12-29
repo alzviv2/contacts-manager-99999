@@ -110,7 +110,7 @@ export const SavedAccountsGrid: React.FC<SavedAccountsGridProps> = ({
           الحسابات المحفوظة
         </h3>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          اضغط على الحساب للدخول مباشرة، أو اضغط مطوّلاً لإزالة الحساب من هذا الجهاز.
+          اضغط على الحساب للمتابعة بتسجيل الدخول، أو اضغط مطوّلاً لإزالة الحساب من هذا الجهاز.
         </p>
       </div>
 
@@ -237,7 +237,7 @@ export const SavedAccountsGrid: React.FC<SavedAccountsGridProps> = ({
                   </span>
                 ) : acc.sessionExpired ? (
                   <span className="rounded-lg border border-amber-300/80 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
-                    يتطلب كلمة المرور
+                    {acc.providerId === 'google.com' ? 'متابعة عبر Google' : 'يتطلب كلمة المرور'}
                   </span>
                 ) : null}
               </button>

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icon';
+import { SettingsBackButton } from './SettingsBackButton';
 import {
   pruneDeletedContactsFromResult,
   scanGlobalDuplicatesAsync,
@@ -19,6 +20,7 @@ interface GlobalDuplicatesModalProps {
   onContactsDeleted: (removedIds: string[]) => void;
   onToast: (msg: string) => void;
   onClose: () => void;
+  onBack?: () => void;
 }
 
 const TYPE_LABELS: Record<DuplicateType, string> = {
@@ -50,6 +52,7 @@ export const GlobalDuplicatesModal: React.FC<GlobalDuplicatesModalProps> = ({
   onContactsDeleted,
   onToast,
   onClose,
+  onBack,
 }) => {
   const isAuthorized =
     PermissionService.isSuperAdmin(account) &&
@@ -192,6 +195,7 @@ export const GlobalDuplicatesModal: React.FC<GlobalDuplicatesModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b theme-border px-4 sm:px-6 py-4 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
+            {onBack && <SettingsBackButton onClick={onBack} disabled={deleting} />}
             <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl theme-accent-soft text-[var(--app-primary-strong)] shrink-0">
               <Icon name="layers" size={20} />
             </span>

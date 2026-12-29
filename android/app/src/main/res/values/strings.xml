@@ -1,7 +1,0 @@
-<?xml version='1.0' encoding='utf-8'?>
-<resources>
-    <string name="app_name">دليل الدفعة 40 و41</string>
-    <string name="title_activity_main">دليل الدفعة 40 و41</string>
-    <string name="package_name">com.contacts.manager</string>
-    <string name="custom_url_scheme">com.contacts.manager</string>
-</resources>

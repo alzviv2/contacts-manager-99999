@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Icon, type IconName } from './Icon';
+import { SettingsBackButton } from './SettingsBackButton';
 import {
   getSelectableGovernorates,
   normalizeArabicText,
@@ -23,6 +24,7 @@ interface ExportModalProps {
   initialSingleContact?: Contact | null;
   onAfterExport: (count: number, format: ExportFormat, scopeLabel: string) => void;
   onClose: () => void;
+  onBack?: () => void;
 }
 
 const EXPORT_FORMAT_OPTIONS: Array<{
@@ -44,6 +46,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   initialSingleContact,
   onAfterExport,
   onClose,
+  onBack,
 }) => {
   const [format, setFormat] = useState<ExportFormat>('xlsx');
   const [exporting, setExporting] = useState(false);
@@ -128,8 +131,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 overflow-hidden overscroll-none" dir="rtl">
       <div className="w-[90vw] max-w-full h-auto rounded-2xl border theme-surface shadow-xl flex flex-col max-h-[90dvh] overflow-hidden">
-        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 px-6 py-4 shrink-0">
-          <h2 className="text-lg font-bold">تصدير جهات الاتصال</h2>
+        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 px-6 py-4 shrink-0 gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {onBack && <SettingsBackButton onClick={onBack} />}
+            <h2 className="text-lg font-bold truncate">تصدير جهات الاتصال</h2>
+          </div>
           <button
             type="button"
             onClick={onClose}

@@ -201,3 +201,142 @@ export function computeDeltaCursorMillis(lastSyncAt: number, overlapMs = 5000): 
   return safe > overlapMs ? safe - overlapMs : 0;
 }
 
+export const CONTACT_FIELD_LIMITS = {
+  id: 128,
+  name: 200,
+  batchNumber: 64,
+  country: 100,
+  governorate: 100,
+  district: 120,
+  subDistrict: 120,
+  village: 120,
+  street: 240,
+  block: 120,
+  phonesMax: 20,
+  phoneLen: 64,
+  customFieldsMax: 50,
+  customFieldLabel: 120,
+  customFieldValue: 500,
+  socialEmail: 254,
+  socialWhatsapp: 120,
+  socialFacebook: 240,
+  socialInstagram: 240,
+} as const;
+
+export function validateContactPayloadLengths(input: {
+  id?: string;
+  name?: unknown;
+  batchNumber?: unknown;
+  country?: unknown;
+  governorate?: unknown;
+  district?: unknown;
+  subDistrict?: unknown;
+  village?: unknown;
+  street?: unknown;
+  block?: unknown;
+  phones?: unknown;
+  normalizedPhones?: unknown;
+  social?: unknown;
+  customFields?: unknown;
+}): void {
+  if (input.id !== undefined) {
+    const cleanId = String(input.id || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(cleanId)) {
+      throw new Error('معرّف جهة الاتصال غير صالح أو يتجاوز 128 حرفاً.');
+    }
+  }
+
+  const name = String(input.name ?? '').trim();
+  if (!name) {
+    throw new Error('اسم جهة الاتصال مطلوب ولا يمكن أن يكون فارغاً.');
+  }
+  if (name.length > CONTACT_FIELD_LIMITS.name) {
+    throw new Error(`اسم جهة الاتصال يتجاوز الحد الأقصى المسموح (${CONTACT_FIELD_LIMITS.name} حرف).`);
+  }
+
+  const textChecks: Array<{ key: keyof typeof input; label: string; max: number }> = [
+    { key: 'batchNumber', label: 'رقم الدفعة', max: CONTACT_FIELD_LIMITS.batchNumber },
+    { key: 'country', label: 'الدولة', max: CONTACT_FIELD_LIMITS.country },
+    { key: 'governorate', label: 'المحافظة', max: CONTACT_FIELD_LIMITS.governorate },
+    { key: 'district', label: 'المديرية', max: CONTACT_FIELD_LIMITS.district },
+    { key: 'subDistrict', label: 'العزلة', max: CONTACT_FIELD_LIMITS.subDistrict },
+    { key: 'village', label: 'القرية/المنطقة', max: CONTACT_FIELD_LIMITS.village },
+    { key: 'street', label: 'الشارع/المعلم', max: CONTACT_FIELD_LIMITS.street },
+    { key: 'block', label: 'المربع/الحارة', max: CONTACT_FIELD_LIMITS.block },
+  ];
+
+  for (const check of textChecks) {
+    const val = input[check.key];
+    if (val === undefined || val === null) continue;
+    const str = String(val).trim();
+    if (str.length > check.max) {
+      throw new Error(`حقل "${check.label}" يتجاوز الحد الأقصى المسموح (${check.max} حرف).`);
+    }
+  }
+
+  if (input.phones !== undefined) {
+    if (!Array.isArray(input.phones)) {
+      throw new Error('صيغة قائمة أرقام الهاتف غير صالحة.');
+    }
+    if (input.phones.length > CONTACT_FIELD_LIMITS.phonesMax) {
+      throw new Error(`عدد أرقام الهاتف يتجاوز الحد الأقصى (${CONTACT_FIELD_LIMITS.phonesMax} رقماً).`);
+    }
+    for (const p of input.phones) {
+      if (String(p ?? '').trim().length > CONTACT_FIELD_LIMITS.phoneLen) {
+        throw new Error(`أحد أرقام الهاتف يتجاوز الحد الأقصى (${CONTACT_FIELD_LIMITS.phoneLen} حرفاً).`);
+      }
+    }
+  }
+
+  if (input.normalizedPhones !== undefined) {
+    if (!Array.isArray(input.normalizedPhones)) {
+      throw new Error('صيغة قائمة الأرقام المطبّعة غير صالحة.');
+    }
+    if (input.normalizedPhones.length > CONTACT_FIELD_LIMITS.phonesMax) {
+      throw new Error(`عدد الأرقام المطبّعة يتجاوز الحد الأقصى (${CONTACT_FIELD_LIMITS.phonesMax} رقماً).`);
+    }
+  }
+
+  if (input.social !== undefined && input.social !== null) {
+    if (typeof input.social !== 'object' || Array.isArray(input.social)) {
+      throw new Error('صيغة روابط التواصل غير صالحة.');
+    }
+    const soc = input.social as Record<string, unknown>;
+    const socChecks: Array<[string, string, number]> = [
+      ['email', 'البريد الإلكتروني', CONTACT_FIELD_LIMITS.socialEmail],
+      ['whatsapp', 'واتساب', CONTACT_FIELD_LIMITS.socialWhatsapp],
+      ['facebook', 'فيسبوك', CONTACT_FIELD_LIMITS.socialFacebook],
+      ['instagram', 'إنستغرام', CONTACT_FIELD_LIMITS.socialInstagram],
+    ];
+    for (const [k, label, max] of socChecks) {
+      if (soc[k] !== undefined && soc[k] !== null && String(soc[k]).trim().length > max) {
+        throw new Error(`رابط "${label}" يتجاوز الحد الأقصى (${max} حرف).`);
+      }
+    }
+  }
+
+  if (input.customFields !== undefined && input.customFields !== null) {
+    if (!Array.isArray(input.customFields)) {
+      throw new Error('صيغة الحقول المخصصة غير صالحة.');
+    }
+    if (input.customFields.length > CONTACT_FIELD_LIMITS.customFieldsMax) {
+      throw new Error(`عدد الحقول المخصصة يتجاوز الحد الأقصى (${CONTACT_FIELD_LIMITS.customFieldsMax} حقلاً).`);
+    }
+    for (const item of input.customFields) {
+      if (!item || typeof item !== 'object') {
+        throw new Error('أحد الحقول المخصصة غير صالح.');
+      }
+      const cf = item as Record<string, unknown>;
+      const label = String(cf.label ?? '').trim();
+      const value = String(cf.value ?? '').trim();
+      if (label.length > CONTACT_FIELD_LIMITS.customFieldLabel) {
+        throw new Error(`عنوان الحقل المخصص يتجاوز الحد الأقصى (${CONTACT_FIELD_LIMITS.customFieldLabel} حرف).`);
+      }
+      if (value.length > CONTACT_FIELD_LIMITS.customFieldValue) {
+        throw new Error(`قيمة الحقل المخصص تتجاوز الحد الأقصى (${CONTACT_FIELD_LIMITS.customFieldValue} حرف).`);
+      }
+    }
+  }
+}
+
+

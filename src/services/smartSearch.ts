@@ -42,6 +42,9 @@ interface SearchIndexedContact {
   allWordsRelaxed: string[];
   phoneForms: string[];
   tsRecent: number;
+  govCanonicalNorm: string;
+  batchPriority: number;
+  nameSortRank: number;
 }
 
 const ARABIC_DIACRITICS_REGEX = /[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g;
@@ -279,7 +282,10 @@ function allowedTypoDistance(qTok: string, targetTok: string): number {
   return 2;
 }
 
-function buildSearchIndexedContact(contact: Contact): SearchIndexedContact {
+function buildSearchIndexedContact(
+  contact: Contact,
+  govNormCache?: Map<string, string>
+): SearchIndexedContact {
   const nameBase = normalizeSearchBase(contact.name);
   const nameRelaxed = normalizeSearchRelaxed(contact.name);
   const nameWordsBase = tokenizeNormalized(nameBase);
@@ -389,6 +395,15 @@ function buildSearchIndexedContact(contact: Contact): SearchIndexedContact {
   ];
   const phoneForms = buildStoredPhoneDigitForms(phoneInputs);
 
+  let govCanonicalNorm = govNormCache?.get(contact.governorate);
+  if (govCanonicalNorm === undefined) {
+    govCanonicalNorm = normalizeSearchRelaxed(
+      normalizeGovernorateName(contact.governorate) || contact.governorate
+    );
+    govNormCache?.set(contact.governorate, govCanonicalNorm);
+  }
+  const batchPriority = DEFAULT_BATCH_PRIORITY.get(batchNorm) ?? 100;
+
   return {
     contact,
     nameBase,
@@ -420,16 +435,35 @@ function buildSearchIndexedContact(contact: Contact): SearchIndexedContact {
     allWordsRelaxed: Array.from(allWordsSet),
     phoneForms,
     tsRecent: Math.max(contact.updatedAt || 0, contact.createdAt || 0),
+    govCanonicalNorm,
+    batchPriority,
+    nameSortRank: 0,
   };
 }
 
 export function buildContactSearchIndex(contacts: Contact[]): SearchIndexedContact[] {
   const seen = new Set<string>();
+  const govNormCache = new Map<string, string>();
   const out: SearchIndexedContact[] = [];
   for (const c of contacts) {
     if (!c || !c.id || seen.has(c.id)) continue;
     seen.add(c.id);
-    out.push(buildSearchIndexedContact(c));
+    out.push(buildSearchIndexedContact(c, govNormCache));
+  }
+  if (out.length > 0) {
+    const rankOrder = out
+      .slice()
+      .sort((a, b) => arabicCollator.compare(a.contact.name, b.contact.name));
+    let rank = 0;
+    for (let i = 0; i < rankOrder.length; i++) {
+      if (
+        i > 0 &&
+        arabicCollator.compare(rankOrder[i - 1].contact.name, rankOrder[i].contact.name) !== 0
+      ) {
+        rank += 1;
+      }
+      rankOrder[i].nameSortRank = rank;
+    }
   }
   return out;
 }
@@ -949,71 +983,65 @@ const DEFAULT_BATCH_PRIORITY = new Map<string, number>([
   ['40', 1],
 ]);
 
-function getSearchBatchPriority(batch: string): number {
-  const p = DEFAULT_BATCH_PRIORITY.get(normalizeBatchNumber(batch));
-  return p !== undefined ? p : 100;
-}
-
 const arabicCollator = new Intl.Collator('ar', {
   sensitivity: 'base',
   numeric: true,
 });
 
-function compareContactsDefault(
-  a: Contact,
-  b: Contact,
+function compareIndexedContactsDefault(
+  a: SearchIndexedContact,
+  b: SearchIndexedContact,
   sortOrder: DisplayPreferences['sortOrder'],
   filterBatch: string
 ): number {
   if (sortOrder === 'recent') {
-    const tsA = Math.max(a.updatedAt || 0, a.createdAt || 0);
-    const tsB = Math.max(b.updatedAt || 0, b.createdAt || 0);
-    if (tsB !== tsA) return tsB - tsA;
-    return arabicCollator.compare(a.name, b.name);
+    if (b.tsRecent !== a.tsRecent) return b.tsRecent - a.tsRecent;
+    return a.nameSortRank - b.nameSortRank;
   }
 
-  if (!filterBatch) {
-    const pa = getSearchBatchPriority(a.batchNumber);
-    const pb = getSearchBatchPriority(b.batchNumber);
-    if (pa !== pb) return pa - pb;
+  if (!filterBatch && a.batchPriority !== b.batchPriority) {
+    return a.batchPriority - b.batchPriority;
   }
 
-  const cmp = arabicCollator.compare(a.name, b.name);
+  const cmp = a.nameSortRank - b.nameSortRank;
   return sortOrder === 'asc' ? cmp : -cmp;
+}
+
+interface NormalizedSearchFilters {
+  batch: string;
+  govNorm: string;
+  distNorm: string;
+  subNorm: string;
+}
+
+function normalizeSearchFilters(filters: SearchFilters): NormalizedSearchFilters {
+  const fGov = (filters.filterGovernorate || '').trim();
+  const fDist = (filters.filterDistrict || '').trim();
+  const fSub = (filters.filterSubDistrict || '').trim();
+  return {
+    batch: normalizeBatchNumber(filters.filterBatch),
+    govNorm: fGov ? normalizeSearchRelaxed(normalizeGovernorateName(fGov) || fGov) : '',
+    distNorm: fDist ? normalizeSearchRelaxed(fDist) : '',
+    subNorm: fSub ? normalizeSearchRelaxed(fSub) : '',
+  };
 }
 
 function matchesLocationFilter(
   entry: SearchIndexedContact,
-  filters: SearchFilters
+  filters: NormalizedSearchFilters
 ): boolean {
-  const fBatch = normalizeBatchNumber(filters.filterBatch);
-  if (fBatch && entry.batchNorm !== fBatch) {
+  if (filters.batch && entry.batchNorm !== filters.batch) {
     return false;
   }
-
-  const fGov = (filters.filterGovernorate || '').trim();
-  if (fGov) {
-    const targetGovNorm = normalizeSearchRelaxed(
-      normalizeGovernorateName(fGov) || fGov
-    );
-    const entryGovNorm = normalizeSearchRelaxed(
-      normalizeGovernorateName(entry.contact.governorate) || entry.contact.governorate
-    );
-    if (entryGovNorm !== targetGovNorm) return false;
+  if (filters.govNorm && entry.govCanonicalNorm !== filters.govNorm) {
+    return false;
   }
-
-  const fDist = (filters.filterDistrict || '').trim();
-  if (fDist) {
-    const targetDistNorm = normalizeSearchRelaxed(fDist);
-    if (entry.distRelaxed !== targetDistNorm) return false;
+  if (filters.distNorm && entry.distRelaxed !== filters.distNorm) {
+    return false;
   }
-
-  const fSub = (filters.filterSubDistrict || '').trim();
-  if (fSub) {
-    const targetSubNorm = normalizeSearchRelaxed(fSub);
-    if (entry.subDistRelaxed !== targetSubNorm) return false;
+  if (filters.subNorm && entry.subDistRelaxed !== filters.subNorm) {
+    return false;
   }
-
   return true;
 }
 
@@ -1024,22 +1052,23 @@ export function searchIndexedContacts(
   sortOrder: DisplayPreferences['sortOrder']
 ): Contact[] {
   const parsed = parseSearchQuery(rawQuery);
-  const filterBatch = normalizeBatchNumber(filters.filterBatch);
+  const normFilters = normalizeSearchFilters(filters);
+  const filterBatch = normFilters.batch;
 
   if (!parsed) {
-    const filtered: Contact[] = [];
+    const filtered: SearchIndexedContact[] = [];
     for (const entry of index) {
-      if (matchesLocationFilter(entry, filters)) {
-        filtered.push(entry.contact);
+      if (matchesLocationFilter(entry, normFilters)) {
+        filtered.push(entry);
       }
     }
-    filtered.sort((a, b) => compareContactsDefault(a, b, sortOrder, filterBatch));
-    return filtered;
+    filtered.sort((a, b) => compareIndexedContactsDefault(a, b, sortOrder, filterBatch));
+    return filtered.map((e) => e.contact);
   }
 
   const scored: Array<{ entry: SearchIndexedContact; bucket: number }> = [];
   for (const entry of index) {
-    if (!matchesLocationFilter(entry, filters)) continue;
+    if (!matchesLocationFilter(entry, normFilters)) continue;
     const bucket = scoreIndexedContact(entry, parsed);
     if (bucket !== null) {
       scored.push({ entry, bucket });
@@ -1048,7 +1077,7 @@ export function searchIndexedContacts(
 
   scored.sort((a, b) => {
     if (a.bucket !== b.bucket) return a.bucket - b.bucket;
-    return compareContactsDefault(a.entry.contact, b.entry.contact, sortOrder, filterBatch);
+    return compareIndexedContactsDefault(a.entry, b.entry, sortOrder, filterBatch);
   });
 
   return scored.map((s) => s.entry.contact);

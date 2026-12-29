@@ -64,6 +64,18 @@ export function validatePasswordInput(password: string): string | null {
   return null;
 }
 
+export function validatePasswordResetConfirmation(
+  newPassword: string,
+  confirmPassword: string
+): string | null {
+  const passwordErr = validatePasswordInput(newPassword);
+  if (passwordErr) return passwordErr;
+  if (newPassword !== confirmPassword) {
+    return 'كلمتا المرور غير متطابقتين';
+  }
+  return null;
+}
+
 interface PasswordStrengthResult {
   score: 0 | 1 | 2 | 3 | 4;
   label: string;
@@ -127,6 +139,159 @@ export function evaluatePasswordStrength(password: string): PasswordStrengthResu
 export function isExpiredOrInvalidActionCodeError(err: unknown): boolean {
   const code = extractFirebaseAuthCode(err);
   return code === 'auth/expired-action-code' || code === 'auth/invalid-action-code';
+}
+
+export type ClassifiedAuthActionErrorKind =
+  | 'expired_link'
+  | 'used_or_invalid_link'
+  | 'weak_password'
+  | 'error';
+
+export function classifyAuthActionError(
+  err: unknown,
+  mode: string
+): { kind: ClassifiedAuthActionErrorKind; message: string } {
+  const code = extractFirebaseAuthCode(err);
+  if (code === 'auth/expired-action-code') {
+    return {
+      kind: 'expired_link',
+      message:
+        mode === 'resetPassword'
+          ? 'انتهت صلاحية رابط إعادة تعيين كلمة المرور لأن المدة الزمنية المحددة للرمز انتهت. يرجى طلب رابط جديد.'
+          : 'انتهت صلاحية رابط توثيق البريد الإلكتروني لأن المدة الزمنية المحددة للرمز انتهت. يرجى طلب رابط جديد.',
+    };
+  }
+  if (code === 'auth/invalid-action-code') {
+    return {
+      kind: 'used_or_invalid_link',
+      message:
+        mode === 'resetPassword'
+          ? 'هذا الرابط مستخدم مسبقاً أو غير صالح (قد تكون كلمة المرور قد غُيّرت بالفعل أو أُنشئ رابط أحدث). يمكنك تسجيل الدخول أو طلب رابط جديد.'
+          : 'رابط التوثيق مستخدم مسبقاً أو غير صالح (قد يكون البريد قد وُثّق بالفعل أو أُنشئ رابط أحدث).',
+    };
+  }
+  if (code === 'auth/weak-password') {
+    return {
+      kind: 'weak_password',
+      message: mapFirebaseAuthError(err),
+    };
+  }
+  return {
+    kind: 'error',
+    message: mapFirebaseAuthError(err),
+  };
+}
+
+export interface ParsedAuthActionLocation {
+  isAuthActionPath: boolean;
+  mode: string;
+  oobCode: string;
+  apiKey: string;
+  continueUrl: string;
+  lang: string;
+  passwordResetCompleted: boolean;
+  appOpenFailed: boolean;
+  apiKeyMismatch: boolean;
+  missingMode: boolean;
+  missingOobCode: boolean;
+}
+
+function readParamsNormalized(rawQuery: string): URLSearchParams {
+  const normalized = new URLSearchParams();
+  if (!rawQuery) return normalized;
+  const cleaned = rawQuery.replace(/^\?/, '').replace(/&amp;/gi, '&');
+  const rawParams = new URLSearchParams(cleaned);
+  rawParams.forEach((value, key) => {
+    const cleanKey = key.replace(/^amp;/i, '').trim();
+    if (cleanKey && !normalized.has(cleanKey)) {
+      normalized.set(cleanKey, value);
+    }
+  });
+  return normalized;
+}
+
+function extractNestedSearchFromUrl(rawUrl: string): string {
+  if (!rawUrl) return '';
+  try {
+    const parsed = new URL(rawUrl, 'https://contacts-manager-70389.web.app');
+    return parsed.search || '';
+  } catch {
+    return '';
+  }
+}
+
+export function parseAuthActionLocation(
+  pathname: string,
+  search: string,
+  hash = '',
+  expectedApiKey = ''
+): ParsedAuthActionLocation {
+  const cleanPath = (pathname || '').replace(/\/+$/, '');
+  const hashRoute = hash.startsWith('#/') ? hash.slice(1) : '';
+  const hashPath = hashRoute.split('?')[0]?.replace(/\/+$/, '') || '';
+  const isAuthActionPath = cleanPath === '/auth-action' || hashPath === '/auth-action';
+
+  const sp = readParamsNormalized(search);
+  const hashQuery = hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '';
+  const hashParams = readParamsNormalized(hashQuery);
+
+  const pickParam = (name: string): string => {
+    const direct = (sp.get(name) || hashParams.get(name) || '').trim();
+    if (direct) return direct;
+    const nestedSources = [
+      sp.get('link') || '',
+      sp.get('deep_link_id') || '',
+      sp.get('continueUrl') || '',
+    ];
+    for (const src of nestedSources) {
+      if (!src) continue;
+      const nestedSp = readParamsNormalized(extractNestedSearchFromUrl(src));
+      const nestedVal = (nestedSp.get(name) || '').trim();
+      if (nestedVal) return nestedVal;
+    }
+    return '';
+  };
+
+  const mode = pickParam('mode');
+  const oobCode = pickParam('oobCode');
+  const apiKey = pickParam('apiKey');
+  const continueUrl = pickParam('continueUrl');
+  const lang = pickParam('lang');
+  const passwordResetCompleted = sp.get('passwordReset') === '1' || hashParams.get('passwordReset') === '1';
+  const appOpenFailed = sp.get('appOpenFailed') === '1' || hashParams.get('appOpenFailed') === '1';
+  const apiKeyMismatch = Boolean(apiKey && expectedApiKey && apiKey !== expectedApiKey.trim());
+
+  return {
+    isAuthActionPath,
+    mode,
+    oobCode,
+    apiKey,
+    continueUrl,
+    lang,
+    passwordResetCompleted,
+    appOpenFailed,
+    apiKeyMismatch,
+    missingMode: Boolean(oobCode && !mode),
+    missingOobCode: Boolean(mode && !oobCode),
+  };
+}
+
+export const ANDROID_APP_PACKAGE_ID = 'com.contacts.manager';
+
+export function isAndroidUserAgent(userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : ''): boolean {
+  return /android/i.test(userAgent || '');
+}
+
+export function buildAndroidAppLinkIntentUrl(
+  officialUrl: string,
+  fallbackUrl: string,
+  packageId = ANDROID_APP_PACKAGE_ID
+): string {
+  const cleanOfficial = (officialUrl || 'https://contacts-manager-70389.web.app').trim();
+  const parsed = new URL(cleanOfficial);
+  const hostAndPath = `${parsed.host}${parsed.pathname === '/' ? '/' : parsed.pathname}`;
+  const cleanFallback = (fallbackUrl || `${parsed.origin}/auth-action?passwordReset=1&appOpenFailed=1`).trim();
+  return `intent://${hostAndPath}#Intent;scheme=${parsed.protocol.replace(':', '')};package=${packageId};action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=${encodeURIComponent(cleanFallback)};end`;
 }
 
 export function isValidAuthEmailFormat(email: string): boolean {

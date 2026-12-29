@@ -1,4 +1,3 @@
-import { Capacitor } from '@capacitor/core';
 import type {
   ChangeRequest,
   Contact,
@@ -19,22 +18,10 @@ export function mapCollectionToMetaKey(collection: SyncCollectionKey): string {
 }
 
 /**
- * Selects the native SQLite runtime strictly on Capacitor native platforms
- * and never when explicitly building the web target (VITE_BUILD_TARGET=web).
+ * Web-only runtime: native Capacitor Android support has been removed.
  */
 export function isNativeSqliteRuntime(): boolean {
-  const buildTarget =
-    typeof import.meta !== 'undefined' && import.meta.env
-      ? import.meta.env.VITE_BUILD_TARGET
-      : undefined;
-  if (buildTarget === 'web') {
-    return false;
-  }
-  try {
-    return typeof Capacitor?.isNativePlatform === 'function' && Capacitor.isNativePlatform();
-  } catch {
-    return false;
-  }
+  return false;
 }
 
 export interface LocalStorageAdapter {

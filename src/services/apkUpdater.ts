@@ -1,5 +1,3 @@
-import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
-
 type ApkUpdateProgressPhase =
   | 'downloading'
   | 'verifying'
@@ -14,39 +12,10 @@ export interface ApkUpdateProgressEvent {
   totalBytes: number;
 }
 
-interface ApkUpdaterNativePlugin {
-  downloadVerifyAndInstall(options: {
-    url: string;
-    expectedSha256: string;
-    testMode?: boolean;
-    versionCode?: number;
-  }): Promise<{
-    status: string;
-    sha256Verified: boolean;
-    cleanedUp: boolean;
-    resultCode?: number;
-  }>;
-  cancelAndCleanup(): Promise<{ cleaned: boolean }>;
-  addListener(
-    eventName: 'apkUpdateProgress',
-    listenerFunc: (event: ApkUpdateProgressEvent) => void
-  ): Promise<PluginListenerHandle>;
-}
-
-const ApkUpdater = registerPlugin<ApkUpdaterNativePlugin>('ApkUpdater');
-
 let activeWebAbortController: AbortController | null = null;
 
 export function isNativeAndroidApkUpdater(): boolean {
-  try {
-    return (
-      typeof Capacitor?.isNativePlatform === 'function' &&
-      Capacitor.isNativePlatform() &&
-      Capacitor.getPlatform() === 'android'
-    );
-  } catch {
-    return false;
-  }
+  return false;
 }
 
 async function computeBufferSha256Hex(buffer: ArrayBuffer): Promise<string> {
@@ -63,36 +32,11 @@ async function computeBufferSha256Hex(buffer: ArrayBuffer): Promise<string> {
 export async function runApkDownloadVerifyAndInstall(params: {
   url: string;
   expectedSha256: string;
-  testMode: boolean;
   versionCode: number;
   onProgress: (event: ApkUpdateProgressEvent) => void;
 }): Promise<{ sha256Verified: boolean; launchedInstaller: boolean; cleanedUp: boolean }> {
   const cleanUrl = params.url.trim();
   const cleanExpectedSha = params.expectedSha256.trim().toLowerCase();
-
-  if (isNativeAndroidApkUpdater()) {
-    let handle: PluginListenerHandle | null = null;
-    try {
-      handle = await ApkUpdater.addListener('apkUpdateProgress', (ev) => {
-        params.onProgress(ev);
-      });
-      const res = await ApkUpdater.downloadVerifyAndInstall({
-        url: cleanUrl,
-        expectedSha256: cleanExpectedSha,
-        testMode: params.testMode,
-        versionCode: params.versionCode,
-      });
-      return {
-        sha256Verified: Boolean(res?.sha256Verified),
-        launchedInstaller: true,
-        cleanedUp: Boolean(res?.cleanedUp),
-      };
-    } finally {
-      if (handle) {
-        await handle.remove().catch(() => {});
-      }
-    }
-  }
 
   // Web preview fallback: perform real HTTPS stream download, track progress %, and verify SHA-256 in memory only
   if (activeWebAbortController) {
@@ -117,7 +61,7 @@ export async function runApkDownloadVerifyAndInstall(params: {
       });
     } catch (fetchErr) {
       if (controller.signal.aborted) {
-        throw new Error('تم إلغاء تجربة التحديث.');
+        throw new Error('تم إلغاء عملية التحديث.');
       }
       throw new Error(
         `تعذر تنزيل الملف مباشرة من المتصفح (قد يحظر خادم الاستضافة CORS للويب، بينما يعمل التنزيل والتثبيت الفعلي مباشرة داخل تطبيق أندرويد). ${
@@ -143,7 +87,7 @@ export async function runApkDownloadVerifyAndInstall(params: {
         const { done, value } = await reader.read();
         if (done) break;
         if (controller.signal.aborted) {
-          throw new Error('تم إلغاء تجربة التحديث.');
+          throw new Error('تم إلغاء عملية التحديث.');
         }
         if (value) {
           chunks.push(value);
@@ -216,12 +160,5 @@ export async function cancelAndCleanupApkUpdate(): Promise<void> {
   if (activeWebAbortController) {
     activeWebAbortController.abort();
     activeWebAbortController = null;
-  }
-  if (isNativeAndroidApkUpdater()) {
-    try {
-      await ApkUpdater.cancelAndCleanup();
-    } catch {
-      // Ignore cleanup errors when plugin is unavailable
-    }
   }
 }

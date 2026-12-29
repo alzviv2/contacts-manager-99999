@@ -6,7 +6,6 @@ import {
   WEB_APP_VERSION_NAME,
 } from '../services/appUpdatePolicy';
 import {
-  cancelAndCleanupApkUpdate,
   isNativeAndroidApkUpdater,
   runApkDownloadVerifyAndInstall,
   type ApkUpdateProgressEvent,
@@ -19,10 +18,8 @@ interface AppUpdateNoticeModalProps {
   evaluation: AppUpdateEvaluation;
   installedVersionName?: string;
   installedVersionCode?: number;
-  testMode?: boolean;
   onDismissOptional: () => void;
   onClosePreviewOnly: () => void;
-  onCloseTestMode?: (completionToast?: string) => void;
 }
 
 function formatDownloadedBytes(bytes: number): string {
@@ -55,10 +52,8 @@ export const AppUpdateNoticeModal: React.FC<AppUpdateNoticeModalProps> = ({
   evaluation,
   installedVersionName = WEB_APP_VERSION_NAME,
   installedVersionCode = WEB_APP_VERSION_CODE,
-  testMode = false,
   onDismissOptional,
   onClosePreviewOnly,
-  onCloseTestMode,
 }) => {
   const [copiedHash, setCopiedHash] = useState(false);
   const [runningUpdate, setRunningUpdate] = useState(false);
@@ -71,7 +66,7 @@ export const AppUpdateNoticeModal: React.FC<AppUpdateNoticeModalProps> = ({
   const rawUrl = (config.downloadUrl || config.apkUrl || '').trim();
   const safeDownloadUrl = isValidHttpsApkUrl(rawUrl) ? rawUrl : '';
   const nativeAndroid = isNativeAndroidApkUpdater();
-  const useInAppUpdater = testMode || nativeAndroid;
+  const useInAppUpdater = nativeAndroid;
 
   const sourceLabel =
     config.source === 'google_drive'
@@ -84,11 +79,8 @@ export const AppUpdateNoticeModal: React.FC<AppUpdateNoticeModalProps> = ({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
-      if (testMode) {
-        void cancelAndCleanupApkUpdate();
-      }
     };
-  }, [testMode]);
+  }, []);
 
   const handleCopyHash = async () => {
     if (!config.sha256) return;
@@ -100,15 +92,6 @@ export const AppUpdateNoticeModal: React.FC<AppUpdateNoticeModalProps> = ({
   };
 
   const handleCloseOrCancel = () => {
-    if (testMode) {
-      void cancelAndCleanupApkUpdate();
-      setRunningUpdate(false);
-      setProgressEvent(null);
-      setUpdateError('');
-      setUpdateStatusText('');
-      onCloseTestMode?.();
-      return;
-    }
     if (!evaluation.isMandatory && !runningUpdate) {
       onClosePreviewOnly();
     }
@@ -131,10 +114,9 @@ export const AppUpdateNoticeModal: React.FC<AppUpdateNoticeModalProps> = ({
     });
 
     try {
-      const result = await runApkDownloadVerifyAndInstall({
+      await runApkDownloadVerifyAndInstall({
         url: safeDownloadUrl,
         expectedSha256: config.sha256,
-        testMode,
         versionCode: config.versionCode,
         onProgress: (ev) => {
           if (isMountedRef.current) {
@@ -143,32 +125,12 @@ export const AppUpdateNoticeModal: React.FC<AppUpdateNoticeModalProps> = ({
         },
       });
 
-      if (testMode) {
-        await cancelAndCleanupApkUpdate();
-        if (result.launchedInstaller) {
-          if (isMountedRef.current) {
-            setRunningUpdate(false);
-            setProgressEvent(null);
-            onCloseTestMode?.(
-              'اكتملت تجربة التحديث وحُذف ملف الـAPK المؤقت من التخزين.'
-            );
-          }
-          return;
-        }
-        if (isMountedRef.current) {
-          setUpdateStatusText(
-            'تم تنزيل الملف والتحقق من بصمة SHA-256 بنجاح وحُذف الملف المؤقت. على جهاز أندرويد يُفتح مثبّت النظام تلقائياً.'
-          );
-        }
-      } else if (isMountedRef.current) {
+      if (isMountedRef.current) {
         setUpdateStatusText(
           'تم التحقق من سلامة الملف وفتح مثبّت أندرويد بنجاح.'
         );
       }
     } catch (err) {
-      if (testMode) {
-        await cancelAndCleanupApkUpdate();
-      }
       if (isMountedRef.current) {
         setUpdateError(
           err instanceof Error ? err.message : 'تعذر إكمال عملية التحديث.'
@@ -181,7 +143,7 @@ export const AppUpdateNoticeModal: React.FC<AppUpdateNoticeModalProps> = ({
     }
   };
 
-  const canCloseModal = testMode || (!evaluation.isMandatory && !runningUpdate);
+  const canCloseModal = !evaluation.isMandatory && !runningUpdate;
   const progressPct = progressEvent
     ? Math.min(100, Math.max(0, Math.round(progressEvent.progress)))
     : 0;
@@ -232,11 +194,6 @@ export const AppUpdateNoticeModal: React.FC<AppUpdateNoticeModalProps> = ({
                     ? 'تحديث إلزامي للتطبيق'
                     : 'تحديث متاح للتطبيق'}
                 </h2>
-                {testMode && (
-                  <span className="inline-flex items-center rounded-full border border-amber-400 bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200 shrink-0">
-                    وضع تجربة
-                  </span>
-                )}
               </div>
               <p className="text-xs theme-muted-text tabular-nums" dir="ltr">
                 v{installedVersionName} ({installedVersionCode}) → v
@@ -259,14 +216,6 @@ export const AppUpdateNoticeModal: React.FC<AppUpdateNoticeModalProps> = ({
         </div>
 
         <div className="p-5 space-y-4 overflow-y-auto">
-          {testMode && (
-            <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-              <strong className="font-bold">وضع تجربة:</strong> محلي على جهاز
-              المشرف فقط — لن يتم الكتابة في قاعدة البيانات أو إشعار أي مستخدم،
-              وسيُحذف ملف الـAPK المؤقت فور انتهاء التثبيت أو إلغائه.
-            </div>
-          )}
-
           {evaluation.reason && (
             <div
               className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed font-medium ${
@@ -295,17 +244,6 @@ export const AppUpdateNoticeModal: React.FC<AppUpdateNoticeModalProps> = ({
                 {sourceLabel}
               </span>
             </div>
-            {testMode && safeDownloadUrl && (
-              <div className="space-y-1">
-                <span className="theme-muted-text block">الرابط المستخدم للتجربة:</span>
-                <div
-                  dir="ltr"
-                  className="font-mono text-[11px] break-all rounded-lg border theme-border px-2.5 py-1.5"
-                >
-                  {safeDownloadUrl}
-                </div>
-              </div>
-            )}
             {config.sha256 && (
               <div className="flex items-center justify-between gap-2">
                 <span className="theme-muted-text shrink-0">بصمة SHA-256:</span>
@@ -382,25 +320,15 @@ export const AppUpdateNoticeModal: React.FC<AppUpdateNoticeModalProps> = ({
         </div>
 
         <div className="border-t theme-border px-5 py-3.5 flex items-center gap-2.5">
-          {testMode ? (
+          {!evaluation.isMandatory && (
             <button
               type="button"
-              onClick={handleCloseOrCancel}
-              className="min-h-[44px] flex-1 rounded-xl border theme-border theme-elevated px-4 text-xs font-semibold hover:opacity-90"
+              disabled={runningUpdate}
+              onClick={onDismissOptional}
+              className="min-h-[44px] flex-1 rounded-xl border theme-border theme-elevated px-4 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
             >
-              {runningUpdate ? 'إلغاء التجربة' : 'إغلاق التجربة'}
+              لاحقاً
             </button>
-          ) : (
-            !evaluation.isMandatory && (
-              <button
-                type="button"
-                disabled={runningUpdate}
-                onClick={onDismissOptional}
-                className="min-h-[44px] flex-1 rounded-xl border theme-border theme-elevated px-4 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
-              >
-                لاحقاً
-              </button>
-            )
           )}
 
           {safeDownloadUrl ? (

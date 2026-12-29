@@ -60,7 +60,6 @@ export type IconName =
   | 'user'
   | 'user-check'
   | 'user-edit'
-  | 'user-eye'
   | 'user-plus'
   | 'users'
   | 'x'
@@ -76,32 +75,26 @@ export type IconName =
   | 'card-comfortable'
   | 'card-spacious'
   | 'card-classic'
-  // Theme group & style outline icons (23 styles)
+  // Theme group & style outline icons (17 styles)
   | 'theme-group-light'
   | 'theme-group-dark'
   | 'theme-forest'
-  | 'theme-forest-summer'
   | 'theme-forest-royal-blue'
   | 'theme-ocean'
   | 'theme-light-stained-glass'
-  | 'theme-light-paper'
   | 'theme-light'
   | 'theme-cherry-berry-red'
   | 'theme-cherry-sunset-pink'
-  | 'theme-cherry-pastel'
   | 'theme-cherry-lavender'
   | 'theme-sunset-sunrise'
   | 'theme-sunset-autumn'
-  | 'theme-sunset-gold'
-  | 'theme-sunset-arabian'
   | 'theme-sunset-coffee'
   | 'theme-dark-volcanic'
   | 'theme-dark-desert-night'
   | 'theme-dark-lightning'
   | 'theme-dark-royal'
   | 'theme-dark'
-  | 'theme-dark-neon'
-  | 'theme-dark-moon';
+  | 'theme-dark-neon';
 
 interface IconProps extends React.SVGProps<SVGSVGElement> {
   name: IconName;
@@ -471,14 +464,6 @@ const ICON_PATHS: Record<IconName, React.ReactNode> = {
       <path d="M13.5 20.2 13.95 17.65l5.2-5.2a1.45 1.45 0 0 1 2.05 2.05l-5.2 5.2-2.5.5Z" />
     </>
   ),
-  'user-eye': (
-    <>
-      <circle cx="9.5" cy="7.5" r="3.2" />
-      <path d="M3.5 19c0-3.1 2.7-5.5 6-5.5 1.1 0 2.1.25 3 .7" />
-      <path d="M12.5 17.2c1.1-1.9 2.9-3 4.8-3s3.7 1.1 4.8 3c-1.1 1.9-2.9 3-4.8 3s-3.7-1.1-4.8-3Z" />
-      <circle cx="17.3" cy="17.2" r="1.25" />
-    </>
-  ),
   'user-plus': (
     <>
       <circle cx="9" cy="7.5" r="3.5" />
@@ -604,13 +589,6 @@ const ICON_PATHS: Record<IconName, React.ReactNode> = {
       <path d="M8 16h8l-2-4h3l-3-5h2L12 2 8 7h2l-3 5h3z" />
     </>
   ),
-  'theme-forest-summer': (
-    <>
-      <path d="M12 2v3M4.9 4.9l2.1 2.1M2 12h3" />
-      <path d="M7 16a5 5 0 0 1 10 0" />
-      <path d="M2 19c2 0 3-1 5-1s3 1 5 1 3-1 5-1 3 1 5 1" />
-    </>
-  ),
   'theme-forest-royal-blue': (
     <path d="M3 18h18l-2-10-4 4-3-7-3 7-4-4z" />
   ),
@@ -625,12 +603,6 @@ const ICON_PATHS: Record<IconName, React.ReactNode> = {
     <>
       <path d="M5 20V11a7 7 0 0 1 14 0v9Z" />
       <path d="M12 4v16M5 12h14M7.5 7.5l9 8.5M16.5 7.5l-9 8.5" />
-    </>
-  ),
-  'theme-light-paper': (
-    <>
-      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
-      <path d="M14 3v5h5M9 13h6M9 17h4" />
     </>
   ),
   'theme-light': (
@@ -656,12 +628,6 @@ const ICON_PATHS: Record<IconName, React.ReactNode> = {
       <path d="M19 5l.8.8" />
     </>
   ),
-  'theme-cherry-pastel': (
-    <>
-      <path d="M4 18l2-10 4 3 2-5 2 5 4-3 2 10z" />
-      <path d="M8 8v3M12 6v5M16 8v3" />
-    </>
-  ),
   'theme-cherry-lavender': (
     <>
       <path d="M12 21v-6" />
@@ -679,22 +645,6 @@ const ICON_PATHS: Record<IconName, React.ReactNode> = {
       <path d="M12 13c-4 0-7-3-7-7 4 0 7 3 7 7z" />
       <path d="M12 13c4 0 7-3 7-7-4 0-7 3-7 7z" />
       <path d="M9 19h6" />
-    </>
-  ),
-  'theme-sunset-gold': (
-    <>
-      <path d="M7 3l5 7 5-7" />
-      <path d="M12 10l2 4-2 7-2-7z" />
-      <path d="M12 15l4-4M12 15l-4-4" />
-    </>
-  ),
-  'theme-sunset-arabian': (
-    <>
-      <path d="M12 2v3" />
-      <path d="M7 5h10l-1 3H8z" />
-      <path d="M8 8l-1 11h10l-1-11" />
-      <path d="M12 19v3" />
-      <path d="M10 11h4M10 14h4" />
     </>
   ),
   'theme-sunset-coffee': (
@@ -730,27 +680,19 @@ const ICON_PATHS: Record<IconName, React.ReactNode> = {
       <path d="M19 4v3M22 5.5h-3M5 4v3M6.5 5.5h-3" />
     </>
   ),
-  'theme-dark-moon': (
-    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-  ),
 };
 
 const THEME_ICON_MAP: Record<ThemeId, IconName> = {
   forest: 'theme-forest',
-  forest_summer: 'theme-forest-summer',
   forest_royal_blue: 'theme-forest-royal-blue',
   ocean: 'theme-ocean',
   light_stained_glass: 'theme-light-stained-glass',
-  light_paper: 'theme-light-paper',
   light: 'theme-light',
   cherry_berry_red: 'theme-cherry-berry-red',
   cherry_sunset_pink: 'theme-cherry-sunset-pink',
-  cherry_pastel: 'theme-cherry-pastel',
   cherry_lavender: 'theme-cherry-lavender',
   sunset_sunrise: 'theme-sunset-sunrise',
   sunset_autumn: 'theme-sunset-autumn',
-  sunset_gold: 'theme-sunset-gold',
-  sunset_arabian: 'theme-sunset-arabian',
   sunset_coffee: 'theme-sunset-coffee',
   dark_volcanic: 'theme-dark-volcanic',
   dark_desert_night: 'theme-dark-desert-night',
@@ -758,7 +700,6 @@ const THEME_ICON_MAP: Record<ThemeId, IconName> = {
   dark_royal: 'theme-dark-royal',
   dark: 'theme-dark',
   dark_neon: 'theme-dark-neon',
-  dark_moon: 'theme-dark-moon',
 };
 
 export function getThemeIconName(themeId: ThemeId): IconName {

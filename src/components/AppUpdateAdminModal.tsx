@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Icon } from './Icon';
+import { SettingsBackButton } from './SettingsBackButton';
 import {
-  canManageAppUpdates,
   computeFileSha256Hex,
   isValidSha256Hex,
   parseAndNormalizeApkUrl,
@@ -17,20 +17,19 @@ interface AppUpdateAdminModalProps {
   account: UserAccount;
   currentConfig: AppUpdateConfig | null;
   onUpdated: (nextConfig: AppUpdateConfig) => void;
-  onStartTestUpdate?: (previewConfig: AppUpdateConfig) => void;
   onToast: (msg: string) => void;
   onClose: () => void;
+  onBack?: () => void;
 }
 
 export const AppUpdateAdminModal: React.FC<AppUpdateAdminModalProps> = ({
   account,
   currentConfig,
   onUpdated,
-  onStartTestUpdate,
   onToast,
   onClose,
+  onBack,
 }) => {
-  const isSuperAdmin = canManageAppUpdates(account.role, account.active);
   const [versionName, setVersionName] = useState(
     currentConfig?.versionName || '1.0.1'
   );
@@ -164,36 +163,6 @@ export const AppUpdateAdminModal: React.FC<AppUpdateAdminModalProps> = ({
     }
   };
 
-  const handleStartTest = () => {
-    setErrorMsg('');
-    if (!isSuperAdmin) {
-      setErrorMsg('تجربة التحديث متاحة للمدير الرئيسي فقط.');
-      return;
-    }
-    const valid = validateAndNormalizeInputs();
-    if (!valid) return;
-
-    const previewConfig: AppUpdateConfig = {
-      id: 'app_update',
-      versionName: valid.versionName,
-      versionCode: valid.parsedCode,
-      apkUrl: valid.normalizedUrl,
-      downloadUrl: valid.normalizedUrl,
-      source: valid.source,
-      sha256: valid.sha256,
-      changelog: changelog.trim(),
-      releasedAt: Date.now(),
-      updateType,
-      minSupportedVersionCode: valid.parsedMin,
-      isActive: true,
-      updatedBy: account.uid,
-      updatedByName: account.displayName || account.email,
-      updatedAt: Date.now(),
-    };
-
-    onStartTestUpdate?.(previewConfig);
-  };
-
   const handleDeactivate = async () => {
     if (!currentConfig) return;
     setErrorMsg('');
@@ -228,6 +197,7 @@ export const AppUpdateAdminModal: React.FC<AppUpdateAdminModalProps> = ({
       >
         <div className="flex items-center justify-between border-b theme-border px-5 py-4 gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
+            {onBack && <SettingsBackButton onClick={onBack} disabled={busy} />}
             <div className="h-9 w-9 rounded-xl theme-accent-soft text-[var(--app-primary-strong)] flex items-center justify-center shrink-0">
               <Icon name="shield-check" size={20} className="h-5 w-5" />
             </div>
@@ -491,17 +461,6 @@ export const AppUpdateAdminModal: React.FC<AppUpdateAdminModalProps> = ({
           >
             إلغاء
           </button>
-          {isSuperAdmin && onStartTestUpdate && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleStartTest}
-              className="min-h-[44px] flex-[1.2] min-w-[130px] rounded-xl border border-amber-500/70 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200 px-3 text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-90 disabled:opacity-50"
-            >
-              <Icon name="sparkles" size={16} className="h-4 w-4 shrink-0" />
-              <span>تجربة التحديث</span>
-            </button>
-          )}
           <button
             type="submit"
             form="app-update-admin-form"

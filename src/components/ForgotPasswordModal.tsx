@@ -47,7 +47,7 @@ export const ForgotPasswordModal: React.FC<ForgotPasswordModalProps> = ({
               <Icon name="users" className="h-5 w-5 text-[#004D46] dark:text-teal-300" />
             </div>
             <div>
-              <h2 className="text-lg font-bold">دليل الدفعة 41 و40</h2>
+              <h2 className="text-lg font-bold">دليل الدفعة 40 و41</h2>
               <p className="text-xs theme-muted-text flex items-center gap-1.5 mt-0.5">
                 <Icon name="key-round" className="h-3.5 w-3.5 shrink-0" />
                 <span>إعادة تعيين كلمة المرور</span>

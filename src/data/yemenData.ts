@@ -1431,15 +1431,30 @@ export function getDistrictsForLocation(
     .map((n) => n.name.trim())
     .filter((x) => x && !isNoiseAddressToken(x));
 
-  const fromContacts = contacts
-    .filter((c) => {
+  const govMatchCache = new Map<string, boolean>();
+  const seenContactDistricts = new Set<string>();
+  const fromContacts: string[] = [];
+  for (const c of contacts) {
+    const rawDist = c.district.trim();
+    if (!rawDist) continue;
+    const cacheKey = `${c.country || ''}\0${c.governorate}`;
+    let matches = govMatchCache.get(cacheKey);
+    if (matches === undefined) {
       const cCountry = normalizeCountryName(c.country || '');
-      if (cCountry && cCountry !== effectiveCountry) return false;
-      const g = normalizeGovernorateName(c.governorate, effectiveCountry) || c.governorate;
-      return normalizeArabicGeoKey(g) === normGov;
-    })
-    .map((c) => c.district.trim())
-    .filter((x) => x && !isNoiseAddressToken(x));
+      if (cCountry && cCountry !== effectiveCountry) {
+        matches = false;
+      } else {
+        const g = normalizeGovernorateName(c.governorate, effectiveCountry) || c.governorate;
+        matches = normalizeArabicGeoKey(g) === normGov;
+      }
+      govMatchCache.set(cacheKey, matches);
+    }
+    if (!matches || seenContactDistricts.has(rawDist)) continue;
+    seenContactDistricts.add(rawDist);
+    if (!isNoiseAddressToken(rawDist)) {
+      fromContacts.push(rawDist);
+    }
+  }
 
   const deduped = new Map<string, string>();
   const addItem = (d: string) => {
@@ -1678,11 +1693,13 @@ export function getSelectableGovernorates(
     }
   }
 
+  const seenContactGovs = new Set<string>();
   for (const c of contacts) {
-    if (c.governorate.trim()) {
-      const matched = matchKnownGovernorateForCountry(c.governorate, DEFAULT_COUNTRY);
-      if (matched) tryAdd(matched);
-    }
+    const rawGov = c.governorate.trim();
+    if (!rawGov || seenContactGovs.has(rawGov)) continue;
+    seenContactGovs.add(rawGov);
+    const matched = matchKnownGovernorateForCountry(rawGov, DEFAULT_COUNTRY);
+    if (matched) tryAdd(matched);
   }
 
   return Array.from(deduped.values()).sort((a, b) => a.localeCompare(b, 'ar'));

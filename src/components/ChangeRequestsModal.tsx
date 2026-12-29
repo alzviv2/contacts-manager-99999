@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icon';
+import { SettingsBackButton } from './SettingsBackButton';
+import { auth } from '../firebase';
+import { canDecideChangeRequest, canReviewChangeRequests } from '../services/changeRequestPolicy';
 import { clearAllChangeRequests, reviewChangeRequest } from '../services/firestoreService';
 import { getDisplayCountryName } from '../data/yemenData';
 import type {
@@ -16,6 +19,7 @@ interface ChangeRequestsModalProps {
   onClose: () => void;
   onToast: (msg: string) => void;
   onCleared?: () => void;
+  onBack?: () => void;
 }
 
 const ScrollableFadeRow: React.FC<{
@@ -296,6 +300,7 @@ export const ChangeRequestsModal: React.FC<ChangeRequestsModalProps> = ({
   onClose,
   onToast,
   onCleared,
+  onBack,
 }) => {
   const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
   const [filterType, setFilterType] = useState<'all' | 'create' | 'update' | 'delete'>('all');
@@ -305,8 +310,18 @@ export const ChangeRequestsModal: React.FC<ChangeRequestsModalProps> = ({
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [clearingAll, setClearingAll] = useState(false);
 
-  const isAdmin = account.role === 'admin' || account.role === 'super_admin';
-  const isSuperAdmin = account.role === 'super_admin' && account.active !== false;
+  const currentAuthCtx = {
+    isSignedIn: Boolean(auth.currentUser),
+    uid: auth.currentUser?.uid ?? null,
+    emailVerified: Boolean(auth.currentUser?.emailVerified),
+  };
+
+  const reviewPermission = canReviewChangeRequests(account, currentAuthCtx);
+  const isAdmin = reviewPermission.allowed;
+  const isSuperAdmin =
+    isAdmin &&
+    account.role === 'super_admin' &&
+    account.active !== false;
 
   const handleConfirmClearAll = async () => {
     if (!isSuperAdmin || clearingAll) return;
@@ -346,6 +361,17 @@ export const ChangeRequestsModal: React.FC<ChangeRequestsModalProps> = ({
 
   const handleDecision = async (req: ChangeRequest, decision: 'approved' | 'rejected') => {
     if (busyId) return;
+    const policyCheck = canDecideChangeRequest(account, req, decision, {
+      isSignedIn: Boolean(auth.currentUser),
+      uid: auth.currentUser?.uid ?? null,
+      emailVerified: Boolean(auth.currentUser?.emailVerified),
+    });
+    if (!policyCheck.allowed) {
+      const deniedMsg = policyCheck.reason || 'غير مصرح لك بالموافقة على الطلبات أو رفضها.';
+      setErrorMsg(deniedMsg);
+      onToast(deniedMsg);
+      return;
+    }
     setErrorMsg('');
     setBusyId(req.id);
     try {
@@ -371,9 +397,10 @@ export const ChangeRequestsModal: React.FC<ChangeRequestsModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-2 sm:p-4" dir="rtl">
       <div className="w-[90vw] max-w-full h-auto rounded-2xl border theme-surface shadow-xl flex flex-col max-h-[90dvh]">
-        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 px-6 py-4">
-          <div>
-            <h2 className="text-lg font-bold">طلبات التعديل</h2>
+        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 px-6 py-4 gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {onBack && <SettingsBackButton onClick={onBack} />}
+            <h2 className="text-lg font-bold truncate">طلبات التعديل</h2>
           </div>
           <button
             type="button"
@@ -387,82 +414,91 @@ export const ChangeRequestsModal: React.FC<ChangeRequestsModalProps> = ({
         </div>
 
         {/* Status, Operation Type & Actions Toolbar (single scrollable RTL row) */}
-        <div className="border-b border-slate-200 dark:border-slate-700 px-4 sm:px-6 py-3">
-          <ScrollableFadeRow ariaLabel="شريط أدوات طلبات التعديل">
-            {(
-              [
-                { id: 'all', label: `الكل (${requests.length})` },
-                {
-                  id: 'pending',
-                  label: `قيد المراجعة (${requests.filter((r) => r.status === 'pending').length})`,
-                },
-                {
-                  id: 'approved',
-                  label: `تمت الموافقة (${requests.filter((r) => r.status === 'approved').length})`,
-                },
-                {
-                  id: 'rejected',
-                  label: `مرفوض (${requests.filter((r) => r.status === 'rejected').length})`,
-                },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                aria-pressed={filterStatus === tab.id}
-                onClick={() => setFilterStatus(tab.id)}
-                className={`shrink-0 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  filterStatus === tab.id
-                    ? 'border-[#004D46] bg-[#004D46] text-white shadow-sm ring-1 ring-[#004D46]/30'
-                    : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+        {isAdmin && (
+          <div className="border-b border-slate-200 dark:border-slate-700 px-4 sm:px-6 py-3">
+            <ScrollableFadeRow ariaLabel="شريط أدوات طلبات التعديل">
+              {(
+                [
+                  { id: 'all', label: `الكل (${requests.length})` },
+                  {
+                    id: 'pending',
+                    label: `قيد المراجعة (${requests.filter((r) => r.status === 'pending').length})`,
+                  },
+                  {
+                    id: 'approved',
+                    label: `تمت الموافقة (${requests.filter((r) => r.status === 'approved').length})`,
+                  },
+                  {
+                    id: 'rejected',
+                    label: `مرفوض (${requests.filter((r) => r.status === 'rejected').length})`,
+                  },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={filterStatus === tab.id}
+                  onClick={() => setFilterStatus(tab.id)}
+                  className={`shrink-0 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    filterStatus === tab.id
+                      ? 'border-[#004D46] bg-[#004D46] text-white shadow-sm ring-1 ring-[#004D46]/30'
+                      : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
 
-            <select
-              value={filterType}
-              onChange={(e) =>
-                setFilterType(e.target.value as 'all' | 'create' | 'update' | 'delete')
-              }
-              className="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-1.5 text-xs font-medium"
-              aria-label="تصفية حسب نوع العملية"
-            >
-              <option value="all">كل العمليات</option>
-              <option value="update">طلبات التعديل</option>
-              <option value="delete">طلبات الحذف</option>
-              <option value="create">طلبات الإضافة</option>
-            </select>
-
-            {isSuperAdmin && (
-              <button
-                type="button"
-                disabled={clearingAll || Boolean(busyId) || requests.length === 0}
-                onClick={() => setShowClearConfirm(true)}
-                className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border border-red-300 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 dark:border-red-800/70 dark:text-red-400 dark:hover:bg-red-950/30 disabled:opacity-45"
+              <select
+                value={filterType}
+                onChange={(e) =>
+                  setFilterType(e.target.value as 'all' | 'create' | 'update' | 'delete')
+                }
+                className="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-1.5 text-xs font-medium"
+                aria-label="تصفية حسب نوع العملية"
               >
-                <Icon name="trash" className="h-3.5 w-3.5 shrink-0" />
-                <span>مسح الطلبات السابقة</span>
-              </button>
-            )}
-          </ScrollableFadeRow>
-        </div>
+                <option value="all">كل العمليات</option>
+                <option value="update">طلبات التعديل</option>
+                <option value="delete">طلبات الحذف</option>
+                <option value="create">طلبات الإضافة</option>
+              </select>
+
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  disabled={clearingAll || Boolean(busyId) || requests.length === 0}
+                  onClick={() => setShowClearConfirm(true)}
+                  className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border border-red-300 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 dark:border-red-800/70 dark:text-red-400 dark:hover:bg-red-950/30 disabled:opacity-45"
+                >
+                  <Icon name="trash" className="h-3.5 w-3.5 shrink-0" />
+                  <span>مسح الطلبات السابقة</span>
+                </button>
+              )}
+            </ScrollableFadeRow>
+          </div>
+        )}
 
         <div className="p-6 overflow-y-auto flex-1 space-y-3">
-          {errorMsg && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-              {errorMsg}
-            </div>
-          )}
-
-          {visibleRequests.length === 0 ? (
-            <div className="py-12 text-center text-sm theme-muted-text">
-              {requests.length === 0
-                ? 'لا توجد طلبات تعديل'
-                : 'لا توجد طلبات تعديل ضمن هذا التصنيف حالياً.'}
+          {!isAdmin ? (
+            <div className="rounded-xl border border-red-200 bg-red-50 dark:bg-red-950/30 dark:border-red-800 px-4 py-6 text-center text-sm font-semibold text-red-700 dark:text-red-300">
+              {reviewPermission.reason ||
+                'مراجعة طلبات التعديل والاعتماد أو الرفض مقتصرة على المشرفين والمدير الرئيسي فقط.'}
             </div>
           ) : (
+            <>
+              {errorMsg && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                  {errorMsg}
+                </div>
+              )}
+
+              {visibleRequests.length === 0 ? (
+                <div className="py-12 text-center text-sm theme-muted-text">
+                  {requests.length === 0
+                    ? 'لا توجد طلبات تعديل'
+                    : 'لا توجد طلبات تعديل ضمن هذا التصنيف حالياً.'}
+                </div>
+              ) : (
             visibleRequests.map((req) => {
               const pd = req.proposedData;
               const liveTarget = req.targetContactId
@@ -470,7 +506,9 @@ export const ChangeRequestsModal: React.FC<ChangeRequestsModalProps> = ({
                 : undefined;
 
               const oldSnapshot: ChangeRequestProposedData | undefined =
-                req.previousData || (liveTarget ? contactToCompareShape(liveTarget) : undefined);
+                req.status === 'pending' && liveTarget
+                  ? contactToCompareShape(liveTarget)
+                  : req.previousData || (liveTarget ? contactToCompareShape(liveTarget) : undefined);
 
               const isMissingTarget =
                 req.status === 'pending' &&
@@ -678,6 +716,8 @@ export const ChangeRequestsModal: React.FC<ChangeRequestsModalProps> = ({
                 </div>
               );
             })
+              )}
+            </>
           )}
         </div>
       </div>

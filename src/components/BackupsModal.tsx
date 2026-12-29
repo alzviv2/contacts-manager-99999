@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Icon, type IconName } from './Icon';
+import { SettingsBackButton } from './SettingsBackButton';
 import { DatabaseComparisonModal } from './DatabaseComparisonModal';
 import { downloadBlobFile } from '../utils/browserHelpers';
 import {
@@ -46,12 +47,14 @@ interface BackupsModalProps {
   account: UserAccount;
   currentContacts: Contact[];
   onClose: () => void;
+  onBack?: () => void;
 }
 
 export const BackupsModal: React.FC<BackupsModalProps> = ({
   account,
   currentContacts,
   onClose,
+  onBack,
 }) => {
   const [backups, setBackups] = useState<BackupMetadata[]>([]);
   const [backupName, setBackupName] = useState('');
@@ -523,9 +526,10 @@ export const BackupsModal: React.FC<BackupsModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4" dir="rtl">
       <div className="w-[90vw] max-w-full h-auto rounded-xl border theme-surface shadow-xl flex flex-col max-h-[90dvh]">
-        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 px-6 py-4">
-          <div>
-            <h2 className="text-lg font-bold">النسخ الاحتياطية</h2>
+        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 px-6 py-4 gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {onBack && <SettingsBackButton onClick={onBack} />}
+            <h2 className="text-lg font-bold truncate">النسخ الاحتياطية</h2>
           </div>
           <button
             type="button"

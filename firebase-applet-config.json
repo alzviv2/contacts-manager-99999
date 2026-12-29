@@ -1,12 +1,10 @@
 {
-  "projectId": "project-a3c2c595-3db7-415a-ac8",
-  "appId": "1:551232159671:web:d0c1ab201db61ab2637232",
-  "apiKey": "AIzaSyBVyoMnTBfTKdb3-aioJeaAAIoXNd4d4bk",
-  "authDomain": "project-a3c2c595-3db7-415a-ac8.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-contactsmanager2-f5b37a25-8a84-43f4-b7d2-83d1f9b5668d",
-  "storageBucket": "project-a3c2c595-3db7-415a-ac8.firebasestorage.app",
-  "messagingSenderId": "551232159671",
-  "measurementId": "",
-  "oAuthClientId": "551232159671-1c2rk7u43vsot9u5nheml20mf2aqteri.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  "apiKey": "AIzaSyBw0O_KS61j1_djk6HswHm1LUXkf-HqJRU",
+  "authDomain": "contacts-manager-70389.firebaseapp.com",
+  "projectId": "contacts-manager-70389",
+  "storageBucket": "contacts-manager-70389.firebasestorage.app",
+  "messagingSenderId": "25890185662",
+  "appId": "1:25890185662:web:0fb9d9a67e0ab262ea19ef",
+  "measurementId": "G-1X820Z6DPV",
+  "firestoreDatabaseId": "(default)"
 }

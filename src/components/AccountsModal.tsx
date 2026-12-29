@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Icon } from './Icon';
+import { SettingsBackButton } from './SettingsBackButton';
 import {
   createAccountInvite,
   deleteAccountInvite,
@@ -10,7 +11,15 @@ import {
   updateAccountRoleAndStatus,
 } from '../services/firestoreService';
 import {
-  ASSIGNABLE_PERMISSION_DEFINITIONS,
+  ACCOUNT_ROLE_LABELS,
+  applyScopedRoleUpdateToUsers,
+  buildScopedAccountPermissionsSnapshot,
+  getAccountRoleDropdownOptions,
+  getRolePolicyDropdownOptions,
+  sanitizeScopedUserDraftKeys,
+} from '../services/accountPermissionsHelpers';
+import {
+  getAssignablePermissionsForTargetRole,
   DEFAULT_ROLE_PERMISSIONS,
   PERMISSION_SECTION_TITLES,
   PermissionService,
@@ -22,17 +31,15 @@ import type { AccountInvite, UserAccount, UserRole } from '../types/contact';
 interface AccountsModalProps {
   currentAccount: UserAccount;
   onClose: () => void;
+  onBack?: () => void;
 }
 
-const ROLE_LABELS: Record<UserRole, string> = {
-  user: 'مستخدم عادي',
-  admin: 'مشرف',
-  super_admin: 'مدير رئيسي',
-};
+const ROLE_LABELS = ACCOUNT_ROLE_LABELS;
 
 export const AccountsModal: React.FC<AccountsModalProps> = ({
   currentAccount,
   onClose,
+  onBack,
 }) => {
   const [activeTab, setActiveTab] = useState<'accounts' | 'permissions'>('accounts');
   const [users, setUsers] = useState<UserAccount[]>([]);
@@ -46,11 +53,18 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
 
-  // Permissions editor state (super_admin only)
-  const [permTargetValue, setPermTargetValue] = useState<string>('role:user');
+  // Role-defaults permissions editor state (super_admin only — roles ONLY, never user names)
+  const [permTargetRole, setPermTargetRole] = useState<'role:user' | 'role:admin'>('role:user');
   const [draftKeys, setDraftKeys] = useState<Set<PermissionKey>>(new Set());
   const [savingPerms, setSavingPerms] = useState(false);
   const [permVersion, setPermVersion] = useState(() => PermissionService.getVersion());
+
+  // Focused per-account Permissions modal state (strictly isolated to one selected uid)
+  const [accountPermissionsUid, setAccountPermissionsUid] = useState<string | null>(null);
+  const [accountDraftKeys, setAccountDraftKeys] = useState<Set<PermissionKey>>(new Set());
+  const [savingAccountPerms, setSavingAccountPerms] = useState(false);
+  const [accountPermError, setAccountPermError] = useState('');
+  const [accountPermStatus, setAccountPermStatus] = useState('');
 
   useEffect(() => {
     return PermissionService.subscribe(() => {
@@ -82,67 +96,77 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const editableUsers = useMemo(
-    () => users.filter((u) => u.role !== 'super_admin'),
-    [users]
-  );
+  const rolePolicyOptions = useMemo(() => getRolePolicyDropdownOptions(), []);
+  const accountRoleOptions = useMemo(() => getAccountRoleDropdownOptions(), []);
 
-  const selectedTarget = useMemo<{
-    targetType: 'role' | 'user';
-    targetId: string;
+  const selectedRoleTarget = useMemo<{
+    targetId: 'user' | 'admin';
     label: string;
     hasCustom: boolean;
-    inheritedRole?: 'user' | 'admin';
   }>(() => {
-    if (permTargetValue === 'role:admin') {
+    if (permTargetRole === 'role:admin') {
       return {
-        targetType: 'role',
         targetId: 'admin',
         label: 'دور: مشرف',
         hasCustom: Boolean(PermissionService.getState().rolePolicies.admin),
       };
     }
-    if (permTargetValue.startsWith('user:')) {
-      const uid = permTargetValue.slice(5);
-      const u = users.find((x) => x.uid === uid);
-      return {
-        targetType: 'user',
-        targetId: uid,
-        label: u ? `مستخدم: ${u.displayName}` : 'مستخدم محدد',
-        hasCustom: PermissionService.hasCustomUserPolicy(uid),
-        inheritedRole: u?.role === 'admin' ? 'admin' : 'user',
-      };
-    }
     return {
-      targetType: 'role',
       targetId: 'user',
       label: 'دور: مستخدم عادي',
       hasCustom: Boolean(PermissionService.getState().rolePolicies.user),
     };
-  }, [permTargetValue, users, permVersion]);
+  }, [permTargetRole, permVersion]);
 
   useEffect(() => {
-    if (selectedTarget.targetType === 'role') {
-      const role = selectedTarget.targetId === 'admin' ? 'admin' : 'user';
-      setDraftKeys(new Set(PermissionService.getEffectiveRolePermissions(role)));
-    } else {
-      const targetUser = users.find((u) => u.uid === selectedTarget.targetId);
-      if (targetUser) {
-        setDraftKeys(new Set(PermissionService.getAllowedKeysForAccount(targetUser)));
-      }
-    }
-  }, [selectedTarget.targetType, selectedTarget.targetId, users, permVersion]);
+    setDraftKeys(new Set(PermissionService.getEffectiveRolePermissions(selectedRoleTarget.targetId)));
+  }, [selectedRoleTarget.targetId, permVersion]);
 
-  const groupedAssignableDefs = useMemo(() => {
+  const assignableForSelectedRole = useMemo(
+    () => getAssignablePermissionsForTargetRole(selectedRoleTarget.targetId),
+    [selectedRoleTarget.targetId]
+  );
+
+  const groupedRoleAssignableDefs = useMemo(() => {
     const order: PermissionSectionId[] = ['navigation', 'admin'];
     return order
       .map((section) => ({
         section,
         title: PERMISSION_SECTION_TITLES[section],
-        items: ASSIGNABLE_PERMISSION_DEFINITIONS.filter((d) => d.section === section),
+        items: assignableForSelectedRole.filter((d) => d.section === section),
       }))
       .filter((g) => g.items.length > 0);
-  }, []);
+  }, [assignableForSelectedRole]);
+
+  // Scoped snapshot strictly for the single selected user in the Account Permissions dialog
+  const scopedAccountSnapshot = useMemo(
+    () => buildScopedAccountPermissionsSnapshot(users, accountPermissionsUid),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [users, accountPermissionsUid, permVersion]
+  );
+
+  useEffect(() => {
+    if (!scopedAccountSnapshot) {
+      setAccountDraftKeys(new Set());
+      return;
+    }
+    setAccountDraftKeys(new Set(scopedAccountSnapshot.allowedKeys));
+  }, [scopedAccountSnapshot]);
+
+  const scopedAccountAssignableDefs = useMemo(() => {
+    if (!scopedAccountSnapshot || scopedAccountSnapshot.isSuperAdmin) return [];
+    const defs = getAssignablePermissionsForTargetRole(
+      scopedAccountSnapshot.effectiveRoleForPermissions
+    );
+    const order: PermissionSectionId[] = ['navigation', 'admin'];
+    return order
+      .map((section) => ({
+        section,
+        title: PERMISSION_SECTION_TITLES[section],
+        items: defs.filter((d) => d.section === section),
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [scopedAccountSnapshot]);
 
   const toggleDraftKey = (key: PermissionKey) => {
     setDraftKeys((prev) => {
@@ -153,18 +177,32 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
     });
   };
 
-  const handleSavePermissions = async () => {
+  const toggleAccountDraftKey = (key: PermissionKey) => {
+    setAccountDraftKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const handleSaveRolePermissions = async () => {
     setErrorMsg('');
     setStatusMsg('');
     setSavingPerms(true);
     try {
+      const cleanedKeys = sanitizeScopedUserDraftKeys(
+        draftKeys,
+        selectedRoleTarget.targetId
+      );
       await savePermissionPolicy(
         currentAccount,
-        selectedTarget.targetType,
-        selectedTarget.targetId,
-        Array.from(draftKeys)
+        'role',
+        selectedRoleTarget.targetId,
+        cleanedKeys
       );
-      setStatusMsg(`تم حفظ صلاحيات الإعدادات لـ (${selectedTarget.label}) بنجاح.`);
+      PermissionService.applyRolePolicy(selectedRoleTarget.targetId, cleanedKeys);
+      setStatusMsg(`تم حفظ صلاحيات الإعدادات لـ (${selectedRoleTarget.label}) بنجاح.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'تعذر حفظ الصلاحيات');
     } finally {
@@ -172,29 +210,87 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
     }
   };
 
-  const handleResetPermissions = async () => {
+  const handleResetRolePermissions = async () => {
     setErrorMsg('');
     setStatusMsg('');
     setSavingPerms(true);
     try {
       await resetPermissionPolicy(
         currentAccount,
-        selectedTarget.targetType,
-        selectedTarget.targetId
+        'role',
+        selectedRoleTarget.targetId
       );
-      if (selectedTarget.targetType === 'role') {
-        const role = selectedTarget.targetId === 'admin' ? 'admin' : 'user';
-        setDraftKeys(new Set(DEFAULT_ROLE_PERMISSIONS[role]));
-      } else if (selectedTarget.inheritedRole) {
-        setDraftKeys(
-          new Set(PermissionService.getEffectiveRolePermissions(selectedTarget.inheritedRole))
-        );
-      }
-      setStatusMsg(`تمت إعادة صلاحيات (${selectedTarget.label}) إلى الوضع الافتراضي.`);
+      PermissionService.applyRolePolicy(selectedRoleTarget.targetId, null);
+      setDraftKeys(new Set(DEFAULT_ROLE_PERMISSIONS[selectedRoleTarget.targetId]));
+      setStatusMsg(`تمت إعادة صلاحيات (${selectedRoleTarget.label}) إلى الوضع الافتراضي.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'تعذر إعادة ضبط الصلاحيات');
     } finally {
       setSavingPerms(false);
+    }
+  };
+
+  const handleOpenAccountPermissions = (targetUser: UserAccount) => {
+    if (targetUser.uid === currentAccount.uid) return;
+    setAccountPermError('');
+    setAccountPermStatus('');
+    setAccountPermissionsUid(targetUser.uid);
+    const snapshot = buildScopedAccountPermissionsSnapshot(users, targetUser.uid);
+    setAccountDraftKeys(new Set(snapshot?.allowedKeys ?? []));
+  };
+
+  const handleCloseAccountPermissions = () => {
+    if (savingAccountPerms) return;
+    setAccountPermissionsUid(null);
+    setAccountDraftKeys(new Set());
+    setAccountPermError('');
+    setAccountPermStatus('');
+  };
+
+  const handleSaveScopedAccountPermissions = async () => {
+    if (!scopedAccountSnapshot || scopedAccountSnapshot.isSuperAdmin) return;
+    const targetUser = scopedAccountSnapshot.account;
+    setAccountPermError('');
+    setAccountPermStatus('');
+    setSavingAccountPerms(true);
+    try {
+      const cleanedKeys = sanitizeScopedUserDraftKeys(
+        accountDraftKeys,
+        scopedAccountSnapshot.effectiveRoleForPermissions
+      );
+      await savePermissionPolicy(
+        currentAccount,
+        'user',
+        targetUser.uid,
+        cleanedKeys
+      );
+      PermissionService.applyUserPolicy(targetUser.uid, cleanedKeys);
+      setAccountPermStatus(`تم حفظ صلاحيات حساب (${targetUser.displayName}) بنجاح.`);
+    } catch (err) {
+      setAccountPermError(err instanceof Error ? err.message : 'تعذر حفظ صلاحيات الحساب');
+    } finally {
+      setSavingAccountPerms(false);
+    }
+  };
+
+  const handleResetScopedAccountPermissions = async () => {
+    if (!scopedAccountSnapshot || scopedAccountSnapshot.isSuperAdmin) return;
+    const targetUser = scopedAccountSnapshot.account;
+    setAccountPermError('');
+    setAccountPermStatus('');
+    setSavingAccountPerms(true);
+    try {
+      await resetPermissionPolicy(currentAccount, 'user', targetUser.uid);
+      PermissionService.applyUserPolicy(targetUser.uid, null);
+      const inherited = PermissionService.getEffectiveRolePermissions(
+        scopedAccountSnapshot.effectiveRoleForPermissions
+      );
+      setAccountDraftKeys(new Set(inherited));
+      setAccountPermStatus(`تمت إعادة صلاحيات حساب (${targetUser.displayName}) إلى وضع دوره الافتراضي.`);
+    } catch (err) {
+      setAccountPermError(err instanceof Error ? err.message : 'تعذر إعادة ضبط صلاحيات الحساب');
+    } finally {
+      setSavingAccountPerms(false);
     }
   };
 
@@ -237,19 +333,29 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
     target: UserAccount,
     role: UserRole,
     active: boolean,
-    customSuccess?: string
+    customSuccess?: string,
+    fromScopedModal = false
   ) => {
-    setErrorMsg('');
-    setStatusMsg('');
+    if (target.uid === currentAccount.uid) return;
+    if (fromScopedModal) {
+      setAccountPermError('');
+      setAccountPermStatus('');
+    } else {
+      setErrorMsg('');
+      setStatusMsg('');
+    }
     setBusyUid(target.uid);
     try {
       await updateAccountRoleAndStatus(currentAccount, target, role, active);
-      setUsers((prev) =>
-        prev.map((u) => (u.uid === target.uid ? { ...u, role, active } : u))
-      );
-      if (customSuccess) setStatusMsg(customSuccess);
+      setUsers((prev) => applyScopedRoleUpdateToUsers(prev, target.uid, role, active));
+      if (customSuccess) {
+        if (fromScopedModal) setAccountPermStatus(customSuccess);
+        else setStatusMsg(customSuccess);
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'تعذر تحديث الحساب');
+      const msg = err instanceof Error ? err.message : 'تعذر تحديث الحساب';
+      if (fromScopedModal) setAccountPermError(msg);
+      else setErrorMsg(msg);
     } finally {
       setBusyUid(null);
     }
@@ -277,11 +383,12 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
       >
         <div className="flex items-center justify-between border-b theme-border px-6 py-4 gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
+            {onBack && <SettingsBackButton onClick={onBack} />}
             <Icon name="users" className="h-5 w-5 shrink-0 text-[var(--app-primary-strong)]" />
             <div className="min-w-0">
               <h2 className="text-lg font-bold truncate">إدارة الحسابات والصلاحيات</h2>
               <p className="text-xs theme-muted-text">
-                تعيين الأدوار وتحديد صلاحيات الإعدادات لكل دور أو مستخدم
+                تعيين الأدوار وتحديد صلاحيات الإعدادات لكل دور أو حساب
               </p>
             </div>
           </div>
@@ -328,7 +435,7 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
             }`}
           >
             <Icon name="shield" className="h-4 w-4 shrink-0" />
-            <span className="truncate">صلاحيات الإعدادات</span>
+            <span className="truncate">صلاحيات الأدوار</span>
           </button>
         </div>
 
@@ -353,46 +460,34 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
                   htmlFor="perm-target-select"
                   className="block text-sm font-semibold"
                 >
-                  اختر الدور أو المستخدم لتحديد الإعدادات المسموحة له
+                  اختر الدور لتحديد الإعدادات المسموحة له افتراضياً
                 </label>
                 <select
                   id="perm-target-select"
-                  value={permTargetValue}
+                  value={permTargetRole}
                   onChange={(e) => {
-                    setPermTargetValue(e.target.value);
+                    setPermTargetRole(e.target.value as 'role:user' | 'role:admin');
                     setErrorMsg('');
                     setStatusMsg('');
                   }}
                   className="w-full min-h-[48px] rounded-xl border theme-border theme-surface px-3.5 text-sm focus:border-[var(--app-primary-strong)] focus:outline-none"
                 >
-                  <optgroup label="الأدوار">
-                    <option value="role:user">دور: مستخدم عادي</option>
-                    <option value="role:admin">دور: مشرف</option>
-                  </optgroup>
-                  {editableUsers.length > 0 && (
-                    <optgroup label="المستخدمون المحددون">
-                      {editableUsers.map((u) => (
-                        <option key={u.uid} value={`user:${u.uid}`}>
-                          {u.displayName} ({ROLE_LABELS[u.role]}) — {u.email}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
+                  {rolePolicyOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
                 <p className="text-xs theme-muted-text">
-                  {selectedTarget.targetType === 'role'
-                    ? selectedTarget.hasCustom
-                      ? 'يتم حالياً تطبيق صلاحيات مخصصة لهذا الدور.'
-                      : 'يتم حالياً تطبيق الصلاحيات الافتراضية لهذا الدور.'
-                    : selectedTarget.hasCustom
-                    ? 'يمتلك هذا المستخدم صلاحيات مخصصة تتجاوز صلاحيات دوره.'
-                    : 'يرث هذا المستخدم حالياً صلاحيات دوره تلقائياً.'}
-                  {' '}المدير الرئيسي يملك كل الصلاحيات دائماً.
+                  {selectedRoleTarget.hasCustom
+                    ? 'يتم حالياً تطبيق صلاحيات مخصصة لهذا الدور.'
+                    : 'يتم حالياً تطبيق الصلاحيات الافتراضية لهذا الدور.'}{' '}
+                  لتعديل صلاحيات حساب بعينه، اضغط على زر «الصلاحيات» بجانب الحساب في قسم «الحسابات النشطة».
                 </p>
               </div>
 
               <div className="space-y-4">
-                {groupedAssignableDefs.map((group) => (
+                {groupedRoleAssignableDefs.map((group) => (
                   <div
                     key={group.section}
                     className="rounded-xl border theme-border theme-surface overflow-hidden"
@@ -434,7 +529,7 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
                     type="button"
                     disabled={savingPerms}
                     onClick={() =>
-                      setDraftKeys(new Set(ASSIGNABLE_PERMISSION_DEFINITIONS.map((d) => d.key)))
+                      setDraftKeys(new Set(assignableForSelectedRole.map((d) => d.key)))
                     }
                     className="min-h-[48px] rounded-xl border theme-border theme-elevated px-4 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
                   >
@@ -450,8 +545,8 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={savingPerms || !selectedTarget.hasCustom}
-                    onClick={() => void handleResetPermissions()}
+                    disabled={savingPerms || !selectedRoleTarget.hasCustom}
+                    onClick={() => void handleResetRolePermissions()}
                     className="min-h-[48px] inline-flex items-center gap-1.5 rounded-xl border theme-border theme-surface px-4 text-xs font-semibold hover:opacity-90 disabled:opacity-40"
                   >
                     <Icon name="rotate-ccw" className="h-4 w-4" />
@@ -461,7 +556,7 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
                 <button
                   type="button"
                   disabled={savingPerms}
-                  onClick={() => void handleSavePermissions()}
+                  onClick={() => void handleSaveRolePermissions()}
                   className="min-h-[48px] inline-flex items-center gap-2 rounded-xl bg-[var(--app-primary-strong)] px-6 text-sm font-semibold text-[var(--app-on-accent)] hover:opacity-90 disabled:opacity-50"
                 >
                   <Icon name="check" className="h-4 w-4" />
@@ -544,12 +639,7 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
                               {!isSelfOrRoot && (
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setPermTargetValue(`user:${u.uid}`);
-                                    setActiveTab('permissions');
-                                    setErrorMsg('');
-                                    setStatusMsg('');
-                                  }}
+                                  onClick={() => handleOpenAccountPermissions(u)}
                                   className="min-h-[48px] inline-flex items-center gap-1.5 rounded-xl border theme-border theme-elevated px-3 text-xs font-semibold hover:opacity-90"
                                 >
                                   <Icon name="shield" className="h-4 w-4 text-[var(--app-primary-strong)]" />
@@ -564,9 +654,11 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
                                 }
                                 className="min-h-[48px] rounded-xl border theme-border theme-surface px-3 text-xs disabled:opacity-60"
                               >
-                                <option value="user">{ROLE_LABELS.user}</option>
-                                <option value="admin">{ROLE_LABELS.admin}</option>
-                                <option value="super_admin">{ROLE_LABELS.super_admin}</option>
+                                {accountRoleOptions.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
                               </select>
 
                               <button
@@ -672,6 +764,209 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
           )}
         </div>
       </div>
+
+      {/* Focused Account-Scoped Permissions Window */}
+      {scopedAccountSnapshot && (
+        <div
+          key={scopedAccountSnapshot.account.uid}
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4"
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="scoped-account-permissions-title"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleCloseAccountPermissions();
+          }}
+        >
+          <div
+            className="w-[90vw] max-w-2xl rounded-xl border theme-surface shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b theme-border px-5 py-4 gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Icon name="shield" className="h-5 w-5 shrink-0 text-[var(--app-primary-strong)]" />
+                <div className="min-w-0">
+                  <h3 id="scoped-account-permissions-title" className="text-base font-bold truncate">
+                    صلاحيات الحساب
+                  </h3>
+                  <p className="text-xs theme-muted-text truncate">
+                    {scopedAccountSnapshot.account.displayName}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={savingAccountPerms}
+                onClick={handleCloseAccountPermissions}
+                className="min-h-[48px] min-w-[48px] inline-flex items-center justify-center rounded-xl theme-muted-text hover:opacity-80 theme-elevated shrink-0"
+                data-tooltip="إغلاق"
+                aria-label="إغلاق نافذة صلاحيات الحساب"
+              >
+                <Icon name="x" className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto flex-1 space-y-4">
+              {accountPermError && (
+                <div className="rounded-xl border border-red-400/50 theme-elevated px-4 py-3 text-sm text-red-700 dark:text-red-300">
+                  {accountPermError}
+                </div>
+              )}
+
+              {accountPermStatus && (
+                <div className="rounded-xl border theme-border theme-accent-soft px-4 py-3 text-sm font-medium flex items-center gap-2">
+                  <Icon name="check" className="h-4 w-4 shrink-0 text-[var(--app-primary-strong)]" />
+                  <span>{accountPermStatus}</span>
+                </div>
+              )}
+
+              {/* Selected Account Identity Card (NO other users shown anywhere) */}
+              <div className="rounded-xl border theme-border theme-elevated p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs theme-muted-text">المستخدم المحدد</div>
+                    <div className="text-base font-bold truncate">
+                      {scopedAccountSnapshot.account.displayName}
+                    </div>
+                    <div className="text-xs theme-muted-text font-mono-tabular truncate" dir="ltr">
+                      {scopedAccountSnapshot.account.email}
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center rounded-lg border theme-border theme-surface px-2.5 py-1 text-xs font-semibold">
+                    {ROLE_LABELS[scopedAccountSnapshot.account.role]}
+                  </span>
+                </div>
+
+                {/* Role Dropdown: STRICTLY roles only, NEVER user names */}
+                <div className="pt-2 border-t theme-border/60 space-y-1.5">
+                  <label
+                    htmlFor="scoped-account-role-select"
+                    className="block text-xs font-semibold"
+                  >
+                    الدور
+                  </label>
+                  <select
+                    id="scoped-account-role-select"
+                    disabled={
+                      busyUid === scopedAccountSnapshot.account.uid ||
+                      savingAccountPerms
+                    }
+                    value={scopedAccountSnapshot.account.role}
+                    onChange={(e) => {
+                      const nextRole = e.target.value as UserRole;
+                      void handleUpdateUser(
+                        scopedAccountSnapshot.account,
+                        nextRole,
+                        scopedAccountSnapshot.account.active,
+                        `تم تحديث دور حساب (${scopedAccountSnapshot.account.displayName}) إلى «${ROLE_LABELS[nextRole]}» فقط.`,
+                        true
+                      );
+                    }}
+                    className="w-full min-h-[48px] rounded-xl border theme-border theme-surface px-3.5 text-sm focus:border-[var(--app-primary-strong)] focus:outline-none disabled:opacity-60"
+                  >
+                    {accountRoleOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <p className="text-xs theme-muted-text">
+                  {scopedAccountSnapshot.isSuperAdmin
+                    ? 'يمتلك المدير الرئيسي جميع الصلاحيات دائماً ولا يمكن تقييدها.'
+                    : scopedAccountSnapshot.hasCustomPolicy
+                    ? 'يمتلك هذا الحساب صلاحيات مخصصة مرتبطة به وحده.'
+                    : 'يرث هذا الحساب حالياً صلاحيات دوره تلقائياً، وأي تعديل هنا ينطبق عليه وحده.'}
+                </p>
+              </div>
+
+              {!scopedAccountSnapshot.isSuperAdmin && (
+                <>
+                  <div className="space-y-4">
+                    {scopedAccountAssignableDefs.map((group) => (
+                      <div
+                        key={group.section}
+                        className="rounded-xl border theme-border theme-surface overflow-hidden"
+                      >
+                        <div className="border-b theme-border theme-elevated px-4 py-2.5 text-xs font-bold theme-muted-text">
+                          {group.title}
+                        </div>
+                        <div className="divide-y divide-[var(--app-border)]/30">
+                          {group.items.map((def) => {
+                            const checked = accountDraftKeys.has(def.key);
+                            return (
+                              <label
+                                key={def.key}
+                                className={`flex items-start gap-3 px-4 py-3 min-h-[48px] cursor-pointer transition-colors ${
+                                  checked ? 'theme-accent-soft' : 'hover:opacity-90'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleAccountDraftKey(def.key)}
+                                  className="mt-1 h-5 w-5 shrink-0 rounded accent-[var(--app-primary-strong)] cursor-pointer"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-sm font-semibold">{def.title}</div>
+                                  <div className="text-xs theme-muted-text">{def.description}</div>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t theme-border">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={savingAccountPerms}
+                        onClick={() =>
+                          setAccountDraftKeys(new Set(scopedAccountSnapshot.assignableKeys))
+                        }
+                        className="min-h-[48px] rounded-xl border theme-border theme-elevated px-4 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                      >
+                        تحديد الكل
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingAccountPerms}
+                        onClick={() => setAccountDraftKeys(new Set())}
+                        className="min-h-[48px] rounded-xl border theme-border theme-elevated px-4 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                      >
+                        إلغاء الكل
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingAccountPerms || !scopedAccountSnapshot.hasCustomPolicy}
+                        onClick={() => void handleResetScopedAccountPermissions()}
+                        className="min-h-[48px] inline-flex items-center gap-1.5 rounded-xl border theme-border theme-surface px-4 text-xs font-semibold hover:opacity-90 disabled:opacity-40"
+                      >
+                        <Icon name="rotate-ccw" className="h-4 w-4" />
+                        <span>إعادة للوضع الافتراضي</span>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingAccountPerms}
+                      onClick={() => void handleSaveScopedAccountPermissions()}
+                      className="min-h-[48px] inline-flex items-center gap-2 rounded-xl bg-[var(--app-primary-strong)] px-6 text-sm font-semibold text-[var(--app-on-accent)] hover:opacity-90 disabled:opacity-50"
+                    >
+                      <Icon name="check" className="h-4 w-4" />
+                      <span>{savingAccountPerms ? 'جارٍ الحفظ...' : 'حفظ الصلاحيات'}</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
