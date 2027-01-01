@@ -39,7 +39,10 @@ export const PWAInstallButton: React.FC = () => {
 
         {showIOSGuide && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" dir="rtl">
-            <div className="w-[90vw] max-w-full h-auto rounded-xl border theme-surface p-6 shadow-lg max-h-[90dvh] overflow-y-auto">
+            <div
+              data-anchor-max-width="360"
+              className="w-[90vw] max-w-full h-auto rounded-xl border theme-surface p-6 shadow-lg max-h-[90dvh] overflow-y-auto"
+            >
               <h3 className="text-base font-bold">تثبيت التطبيق على الهاتف أو الجهاز اللوحي</h3>
               <p className="mt-2 text-sm theme-muted-text leading-relaxed">
                 1. اضغط على زر <strong>المشاركة</strong> في شريط المتصفح.

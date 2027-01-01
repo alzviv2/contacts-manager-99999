@@ -38,6 +38,7 @@ export const ForgotPasswordModal: React.FC<ForgotPasswordModalProps> = ({
       onClick={onClose}
     >
       <div
+        data-anchor-max-width="400"
         className="w-[90vw] max-w-full h-auto rounded-2xl border theme-surface shadow-2xl text-right flex flex-col max-h-[90dvh] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >

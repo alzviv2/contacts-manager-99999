@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from './Icon';
 import { SettingsBackButton } from './SettingsBackButton';
 import { DatabaseComparisonModal } from './DatabaseComparisonModal';
@@ -46,16 +46,25 @@ const BACKUP_DOWNLOAD_FORMATS: Array<{
 interface BackupsModalProps {
   account: UserAccount;
   currentContacts: Contact[];
+  initialFocusSection?: 'create' | 'restore' | 'restore_latest';
   onClose: () => void;
   onBack?: () => void;
+  dockedInGear?: boolean;
 }
 
 export const BackupsModal: React.FC<BackupsModalProps> = ({
   account,
   currentContacts,
+  initialFocusSection,
   onClose,
   onBack,
+  dockedInGear = false,
 }) => {
+  const createSectionRef = useRef<HTMLFormElement | null>(null);
+  const restoreSectionRef = useRef<HTMLDivElement | null>(null);
+  const confirmRestoreRef = useRef<HTMLDivElement | null>(null);
+  const initialFocusAppliedRef = useRef(false);
+  const [preparingLatestRestore, setPreparingLatestRestore] = useState(false);
   const [backups, setBackups] = useState<BackupMetadata[]>([]);
   const [backupName, setBackupName] = useState('');
   const [autoEnabled, setAutoEnabled] = useState(false);
@@ -123,6 +132,49 @@ export const BackupsModal: React.FC<BackupsModalProps> = ({
   useEffect(() => {
     void loadData();
   }, []);
+
+  useEffect(() => {
+    if (loading || !initialFocusSection || initialFocusAppliedRef.current) return;
+    initialFocusAppliedRef.current = true;
+    if (initialFocusSection === 'restore_latest') {
+      if (backups.length === 0) {
+        setErrorMsg('لا توجد نسخ احتياطية محفوظة للاستعادة منها.');
+        window.requestAnimationFrame(() => {
+          restoreSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+        return;
+      }
+      const newest = backups.reduce((latest, candidate) =>
+        candidate.createdAt > latest.createdAt ? candidate : latest
+      );
+      setPreparingLatestRestore(true);
+      void (async () => {
+        try {
+          const check = await loadAndVerifyBackupContacts(newest);
+          if (!check.valid) {
+            setErrorMsg(check.reason || 'لا يمكن استعادة نسخة تالفة');
+            return;
+          }
+          setConfirmRestore({ backup: newest, contacts: check.contacts });
+          window.requestAnimationFrame(() => {
+            confirmRestoreRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          });
+        } catch (err) {
+          setErrorMsg(err instanceof Error ? err.message : 'تعذر قراءة آخر نسخة احتياطية');
+        } finally {
+          setPreparingLatestRestore(false);
+        }
+      })();
+      return;
+    }
+    const target =
+      initialFocusSection === 'restore' ? restoreSectionRef.current : createSectionRef.current;
+    if (target) {
+      window.requestAnimationFrame(() => {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  }, [initialFocusSection, loading, backups]);
 
   const handleCreateManual = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -525,6 +577,91 @@ export const BackupsModal: React.FC<BackupsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4" dir="rtl">
+      {dockedInGear && showDbComparisonModal && backupCheckResult ? (
+        <div className="w-[90vw] max-w-full h-auto rounded-xl border theme-surface shadow-xl flex flex-col max-h-[90dvh] overflow-hidden">
+          <DatabaseComparisonModal
+            embedded
+            latestBackup={backupCheckResult.backup}
+            prefetchedBackupContacts={backupCheckResult.prefetchedBackupContacts}
+            onBack={() => setShowDbComparisonModal(false)}
+            onClose={() => {
+              setShowDbComparisonModal(false);
+              onClose();
+            }}
+          />
+        </div>
+      ) : dockedInGear && downloadTargetBackup ? (
+        <div className="w-[90vw] max-w-full h-auto rounded-xl border theme-surface shadow-xl flex flex-col max-h-[90dvh] overflow-hidden">
+          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 px-5 py-3.5 gap-3 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <SettingsBackButton onClick={() => setDownloadTargetBackup(null)} />
+              <div className="min-w-0">
+                <h3 className="text-base font-bold truncate">تنزيل النسخة الاحتياطية</h3>
+                <p className="text-xs theme-muted-text truncate mt-0.5">
+                  {downloadTargetBackup.name} ({downloadTargetBackup.kind === 'auto' ? 'نسخ تلقائي' : 'نسخ يدوي'} · {downloadTargetBackup.contactCount} جهة)
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setDownloadTargetBackup(null);
+                onClose();
+              }}
+              className="rounded-lg p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+              data-tooltip="إغلاق"
+              aria-label="إغلاق"
+            >
+              <Icon name="x" className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="p-5 overflow-y-auto flex-1 space-y-4">
+            <div>
+              <label className="block text-xs font-semibold mb-2">
+                اختر صيغة التنزيل (نفس صيغ الاستيراد والتصدير والنسخ الكامل):
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {BACKUP_DOWNLOAD_FORMATS.map(({ id, label, sub, iconName }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setDownloadFormat(id)}
+                    className={`flex flex-col items-center justify-center gap-1 rounded-xl border py-2.5 px-2 text-xs font-semibold transition-colors ${
+                      downloadFormat === id
+                        ? 'border-teal-700 bg-teal-50/80 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200'
+                        : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Icon name={iconName} className="h-4 w-4" />
+                    <span>{label}</span>
+                    <span className="text-[10px] font-normal opacity-75">{sub}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 dark:border-slate-700 pt-4">
+              <button
+                type="button"
+                onClick={() => setDownloadTargetBackup(null)}
+                className="rounded-lg border border-slate-300 dark:border-slate-600 px-4 py-2 text-xs font-medium"
+              >
+                رجوع
+              </button>
+              <button
+                type="button"
+                disabled={downloadingBackup}
+                onClick={() => void handleDownloadBackup(downloadTargetBackup, downloadFormat)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-50"
+              >
+                <Icon name="download" className="h-3.5 w-3.5" />
+                <span>
+                  {downloadingBackup ? 'جارٍ التجهيز...' : `تنزيل (${downloadFormat.toUpperCase()})`}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
       <div className="w-[90vw] max-w-full h-auto rounded-xl border theme-surface shadow-xl flex flex-col max-h-[90dvh]">
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 px-6 py-4 gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -558,6 +695,7 @@ export const BackupsModal: React.FC<BackupsModalProps> = ({
 
           {/* Manual Backup */}
           <form
+            ref={createSectionRef}
             onSubmit={handleCreateManual}
             className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4 flex flex-col sm:flex-row gap-3"
           >
@@ -691,8 +829,17 @@ export const BackupsModal: React.FC<BackupsModalProps> = ({
             )}
           </div>
 
+          {preparingLatestRestore && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
+              جارٍ تجهيز وفحص سلامة آخر نسخة احتياطية للاستعادة...
+            </div>
+          )}
+
           {confirmRestore && (
-            <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 space-y-3">
+            <div
+              ref={confirmRestoreRef}
+              className="rounded-lg border border-amber-300 bg-amber-50 p-4 space-y-3"
+            >
               <div className="text-sm font-bold text-amber-900">
                 تأكيد استبدال البيانات الحالية
               </div>
@@ -721,7 +868,7 @@ export const BackupsModal: React.FC<BackupsModalProps> = ({
           )}
 
           {/* Backups List */}
-          <div className="space-y-3">
+          <div ref={restoreSectionRef} className="space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-900">
                 النسخ المحفوظة ({backups.length})
@@ -921,7 +1068,7 @@ export const BackupsModal: React.FC<BackupsModalProps> = ({
           </div>
         </div>
 
-        {downloadTargetBackup && (
+        {!dockedInGear && downloadTargetBackup && (
           <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 p-4" dir="rtl">
             <div className="w-[90vw] max-w-full h-auto rounded-2xl border border-slate-200 dark:border-slate-700 theme-surface shadow-2xl overflow-y-auto max-h-[90dvh]">
               <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 px-5 py-3.5">
@@ -998,7 +1145,7 @@ export const BackupsModal: React.FC<BackupsModalProps> = ({
             </div>
           </div>
         )}
-        {showDbComparisonModal && backupCheckResult && (
+        {!dockedInGear && showDbComparisonModal && backupCheckResult && (
           <DatabaseComparisonModal
             latestBackup={backupCheckResult.backup}
             prefetchedBackupContacts={backupCheckResult.prefetchedBackupContacts}
@@ -1006,6 +1153,7 @@ export const BackupsModal: React.FC<BackupsModalProps> = ({
           />
         )}
       </div>
+      )}
     </div>
   );
 };

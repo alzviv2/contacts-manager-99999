@@ -18,6 +18,7 @@ import type { Contact, TrashContact, UserAccount } from '../types/contact';
 interface TrashModalProps {
   account: UserAccount;
   activeContacts: Contact[];
+  initialEmptyConfirm?: boolean;
   onTrashCountChange?: (count: number) => void;
   onRestoredMany?: (restoredList: Contact[]) => void;
   onClose: () => void;
@@ -64,7 +65,7 @@ const BulkGroupRow: React.FC<BulkGroupRowProps> = ({
           checked={allChecked}
           disabled={disabled}
           onChange={onToggleSelect}
-          aria-label={`تحديد حذف جماعي (${group.count})`}
+          aria-label={`تحديد ${group.title} (${group.count})`}
           className="h-5 w-5 shrink-0 rounded accent-[var(--app-primary-strong)] cursor-pointer disabled:cursor-not-allowed"
         />
         <button
@@ -74,7 +75,7 @@ const BulkGroupRow: React.FC<BulkGroupRowProps> = ({
           className="min-h-[48px] min-w-0 flex-1 flex items-center justify-between gap-3 text-right hover:opacity-90 transition-opacity"
         >
           <div className="min-w-0 flex-1 space-y-1">
-            <div className="font-bold truncate">حذف جماعي</div>
+            <div className="font-bold truncate">{group.title}</div>
             <div className="text-xs theme-muted-text tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span>{group.count} سجل</span>
               {group.deletedAt > 0 && (
@@ -134,6 +135,7 @@ const BulkGroupRow: React.FC<BulkGroupRowProps> = ({
 export const TrashModal: React.FC<TrashModalProps> = ({
   account,
   activeContacts,
+  initialEmptyConfirm = false,
   onTrashCountChange,
   onRestoredMany,
   onClose,
@@ -141,6 +143,7 @@ export const TrashModal: React.FC<TrashModalProps> = ({
 }) => {
   const canRestore = PermissionService.can(account, 'settings.trash');
   const canEmptyTrash = PermissionService.isSuperAdmin(account);
+  const initialEmptyAppliedRef = useRef(false);
 
   const [items, setItems] = useState<TrashContact[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -175,12 +178,24 @@ export const TrashModal: React.FC<TrashModalProps> = ({
       setSelectedIds(new Set());
       setExpandedGroupIds(new Set());
       syncCount(sorted.length);
+      if (
+        initialEmptyConfirm &&
+        !initialEmptyAppliedRef.current &&
+        canEmptyTrash
+      ) {
+        initialEmptyAppliedRef.current = true;
+        if (sorted.length > 0) {
+          setShowEmptyConfirm(true);
+        } else {
+          setStatusMsg('سلة المحذوفات فارغة حالياً.');
+        }
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'تعذر تحميل سلة المحذوفات');
     } finally {
       setLoading(false);
     }
-  }, [syncCount]);
+  }, [canEmptyTrash, initialEmptyConfirm, syncCount]);
 
   useEffect(() => {
     void loadTrash();

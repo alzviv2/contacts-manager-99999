@@ -719,6 +719,22 @@ body,
   overscroll-behavior: contain;
 }
 
+/* Trigger-anchored contextual modals (strictly OUTSIDE Gear drawer & sub-pages) */
+.fixed.inset-0[data-anchored="true"] {
+  display: block;
+  padding: 0;
+  align-items: initial;
+  justify-content: initial;
+}
+
+.fixed.inset-0[data-anchored="true"] > div:not(.fixed) {
+  position: absolute;
+  margin: 0;
+  height: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+
 /* Active Button Border Rule */
 button.active,
 [role="radio"][aria-checked="true"] {
@@ -739,13 +755,274 @@ button.active,
   color: var(--app-text);
 }
 
+/* Settings Left-Side Slide-Over Drawer (Content RTL) */
+@keyframes settings-drawer-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes settings-drawer-backdrop-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes settings-drawer-slide-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes settings-drawer-slide-out-left {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+.settings-drawer-backdrop {
+  animation: settings-drawer-backdrop-in 180ms ease-out both;
+}
+
+.settings-drawer-backdrop.is-closing {
+  animation: settings-drawer-backdrop-out 180ms ease-in both;
+  pointer-events: none;
+}
+
+.settings-connected-shell {
+  width: fit-content;
+  max-width: calc(100vw - 1rem);
+  height: auto;
+  min-height: 0;
+  max-height: min(90dvh, calc(100dvh - 1.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  border-color: var(--app-border);
+  background-color: var(--app-surface);
+  color: var(--app-text);
+  animation: settings-drawer-slide-in-left 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform;
+}
+
+.settings-connected-shell.is-closing {
+  animation: settings-drawer-slide-out-left 180ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.settings-drawer-panel {
+  width: 100%;
+  max-width: 100%;
+  min-height: 0;
+  background-color: var(--app-surface);
+  color: var(--app-text);
+}
+
+.settings-connected-shell[data-has-subpane="true"] {
+  width: min(calc(100vw - 1rem), 540px);
+  max-height: calc(100dvh - 1.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+}
+
+.settings-connected-shell[data-has-subpane="true"] > .settings-drawer-panel {
+  max-height: clamp(210px, 38dvh, 300px);
+  border-bottom: 1px solid var(--app-border);
+  flex-shrink: 0;
+}
+
+@keyframes settings-subpane-in-y {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes settings-subpane-in-x {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.settings-connected-subpane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: clamp(220px, 42dvh, 360px);
+  background-color: var(--app-surface);
+  color: var(--app-text);
+  overflow: hidden;
+  animation: settings-subpane-in-y 190ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.settings-connected-subpane-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  animation: settings-subpane-in-y 170ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.settings-connected-subpane-body > .fixed.inset-0,
+.settings-connected-subpane-body > .contents > .fixed.inset-0 {
+  position: static;
+  inset: auto;
+  z-index: auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  backdrop-filter: none;
+  overflow: hidden;
+}
+
+.settings-connected-subpane-body > .fixed.inset-0 > div,
+.settings-connected-subpane-body > .contents > .fixed.inset-0 > div {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+@media (min-width: 640px) {
+  .settings-connected-shell {
+    max-width: calc(100vw - 2rem);
+    max-height: min(90dvh, calc(100dvh - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  }
+
+  .settings-connected-shell[data-has-subpane="true"] {
+    max-height: min(92dvh, calc(100dvh - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  }
+}
+
+@media (min-width: 768px) {
+  .settings-connected-shell {
+    width: fit-content;
+  }
+
+  .settings-connected-shell > .settings-drawer-panel {
+    width: clamp(290px, 28vw, 340px);
+    max-height: 100%;
+  }
+
+  .settings-connected-shell[data-has-subpane="true"] {
+    width: fit-content;
+    max-width: calc(100vw - 2rem);
+  }
+
+  .settings-connected-shell[data-has-subpane="true"] > .settings-drawer-panel {
+    width: clamp(290px, 28vw, 340px);
+    max-height: 100%;
+    border-bottom: 0;
+    border-right: 1px solid var(--app-border);
+  }
+
+  .settings-connected-subpane {
+    width: clamp(380px, 50vw, 680px);
+    max-width: calc(100vw - clamp(290px, 28vw, 340px) - 2rem);
+    min-height: 0;
+    max-height: 100%;
+    animation-name: settings-subpane-in-x;
+  }
+
+  .settings-connected-subpane[data-pane-size="compact"] {
+    width: clamp(350px, 38vw, 460px);
+  }
+
+  .settings-connected-subpane[data-pane-size="wide"] {
+    width: clamp(410px, 56vw, 760px);
+  }
+
+  .settings-connected-subpane-body {
+    animation-name: settings-subpane-in-x;
+  }
+}
+
+/* Smooth collapsible Gear drawer sections */
+.settings-section-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, visibility 0s linear 220ms;
+}
+
+.settings-section-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, visibility 0s linear 0s;
+}
+
+.settings-section-collapse > div {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* Keep legacy dock helper for non-connected edge fallback if ever needed */
+.settings-subpage-dock {
+  display: contents;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-drawer-backdrop,
+  .settings-drawer-backdrop.is-closing,
+  .settings-connected-shell,
+  .settings-connected-shell.is-closing,
+  .settings-connected-subpane,
+  .settings-connected-subpane-body,
+  .settings-section-collapse {
+    animation: none;
+    transition: none;
+  }
+}
+
 .settings-option {
   min-height: var(--touch-min);
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.08s ease;
 }
 
 .settings-option:hover {
   border-color: var(--app-accent);
+}
+
+.settings-option[data-active-setting="true"] {
+  border-color: var(--app-primary-strong);
+  background-color: var(--app-accent-soft);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--app-primary-strong) 25%, transparent);
 }
 
 .settings-close-btn {

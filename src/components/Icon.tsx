@@ -685,7 +685,6 @@ const ICON_PATHS: Record<IconName, React.ReactNode> = {
 const THEME_ICON_MAP: Record<ThemeId, IconName> = {
   forest: 'theme-forest',
   forest_royal_blue: 'theme-forest-royal-blue',
-  ocean: 'theme-ocean',
   light_stained_glass: 'theme-light-stained-glass',
   light: 'theme-light',
   cherry_berry_red: 'theme-cherry-berry-red',
@@ -698,7 +697,6 @@ const THEME_ICON_MAP: Record<ThemeId, IconName> = {
   dark_desert_night: 'theme-dark-desert-night',
   dark_lightning: 'theme-dark-lightning',
   dark_royal: 'theme-dark-royal',
-  dark: 'theme-dark',
   dark_neon: 'theme-dark-neon',
 };
 

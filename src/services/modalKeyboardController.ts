@@ -1,3 +1,17 @@
+import {
+  type CapturedAnchor,
+  type AnchoredModalLayout,
+  applyAnchoredModalLayout,
+  clearAnchoredModalLayout,
+  computeAnchoredModalLayout,
+  findTriggerElement,
+  isElementInsideGearScope,
+  isFreshNonGearAnchor,
+  isOverlayExcludedFromAnchoring,
+  measureModalNaturalHeight,
+  toAnchorRect,
+} from './modalAnchorController';
+
 export interface VisualViewportSnapshot {
   width: number;
   height: number;
@@ -126,10 +140,16 @@ export function syncModalOverlayLayout(overlayEl: HTMLElement, layout: ModalView
   }
 
   const modalCard = overlayEl.firstElementChild;
-  if (modalCard instanceof HTMLElement) {
+  if (modalCard instanceof HTMLElement && overlayEl.dataset.anchored !== 'true') {
     modalCard.style.maxHeight =
       layout.modalMaxHeight !== null ? `${layout.modalMaxHeight}px` : '';
 
+    const controlBars = modalCard.querySelectorAll<HTMLElement>('[data-modal-controls="true"]');
+    controlBars.forEach((controlsEl) => {
+      controlsEl.style.maxHeight =
+        layout.controlsMaxHeight !== null ? `${layout.controlsMaxHeight}px` : '';
+    });
+  } else if (modalCard instanceof HTMLElement) {
     const controlBars = modalCard.querySelectorAll<HTMLElement>('[data-modal-controls="true"]');
     controlBars.forEach((controlsEl) => {
       controlsEl.style.maxHeight =
@@ -154,12 +174,19 @@ function resetModalOverlayLayout(overlayEl: HTMLElement): void {
       controlsEl.style.maxHeight = '';
     });
   }
+  clearAnchoredModalLayout(
+    overlayEl,
+    modalCard instanceof HTMLElement ? modalCard : null
+  );
 }
 
 /**
- * Installs a single app-wide virtual-keyboard layout controller for every
- * `.fixed.inset-0` modal (present and future) without React re-renders or
- * input focus/cursor disruption.
+ * Installs a single app-wide modal layout controller for every `.fixed.inset-0`
+ * modal:
+ * 1) Keeps dialogs above mobile virtual keyboards.
+ * 2) Anchors contextual modals OUTSIDE the Gear drawer directly below their
+ *    trigger element (flipping above when needed and clamping horizontally).
+ * Gear drawer and all its sub-pages are strictly excluded.
  */
 export function installGlobalModalKeyboardController(): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -168,11 +195,125 @@ export function installGlobalModalKeyboardController(): () => void {
 
   let rafId: number | null = null;
   let focusTimerId: number | null = null;
+  let lastTrigger: CapturedAnchor | null = null;
+
+  const overlayAnchors = new WeakMap<HTMLElement, CapturedAnchor>();
+  const lastAppliedLayouts = new WeakMap<HTMLElement, AnchoredModalLayout>();
+  const observedCards = new Map<HTMLElement, HTMLElement>();
+
+  const getPreferredMaxWidth = (cardEl: HTMLElement): number => {
+    const raw = cardEl.dataset.anchorMaxWidth;
+    if (raw) {
+      const parsed = Number.parseInt(raw, 10);
+      if (Number.isFinite(parsed) && parsed >= 240) return parsed;
+    }
+    return 440;
+  };
+
+  const isLayoutDifferent = (
+    prev: AnchoredModalLayout | undefined,
+    next: AnchoredModalLayout
+  ): boolean => {
+    if (!prev) return true;
+    return (
+      prev.placement !== next.placement ||
+      Math.abs(prev.top - next.top) > 1 ||
+      Math.abs(prev.left - next.left) > 1 ||
+      Math.abs(prev.maxHeight - next.maxHeight) > 1 ||
+      Math.abs(prev.cardWidth - next.cardWidth) > 1
+    );
+  };
+
+  const syncAnchoredOverlay = (overlayEl: HTMLElement, layout: ModalViewportLayoutStyle) => {
+    if (isOverlayExcludedFromAnchoring(overlayEl)) return;
+    const anchor = overlayAnchors.get(overlayEl);
+    if (!anchor || anchor.isFromGear) return;
+
+    const cardEl = overlayEl.firstElementChild;
+    if (!(cardEl instanceof HTMLElement)) return;
+
+    // Track live trigger position if the button is still mounted in the DOM
+    const rect =
+      anchor.element && anchor.element.isConnected
+        ? toAnchorRect(anchor.element.getBoundingClientRect())
+        : anchor.rect;
+    anchor.rect = rect;
+
+    const desiredHeight = measureModalNaturalHeight(cardEl);
+    const preferredMaxWidth = getPreferredMaxWidth(cardEl);
+    const dir = overlayEl.getAttribute('dir') || document.documentElement.dir || 'rtl';
+
+    const anchoredLayout = computeAnchoredModalLayout({
+      triggerRect: rect,
+      viewport: {
+        width: layout.overlayWidth,
+        height: layout.overlayHeight,
+        offsetTop: layout.overlayTop,
+        offsetLeft: layout.overlayLeft,
+      },
+      desiredHeight,
+      preferredMaxWidth,
+      isRtl: dir !== 'ltr',
+    });
+
+    const prev = lastAppliedLayouts.get(overlayEl);
+    if (isLayoutDifferent(prev, anchoredLayout)) {
+      lastAppliedLayouts.set(overlayEl, anchoredLayout);
+      applyAnchoredModalLayout(overlayEl, cardEl, anchoredLayout);
+    }
+  };
+
+  const resizeObserver =
+    typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            const cardEl = entry.target;
+            if (!(cardEl instanceof HTMLElement)) continue;
+            const overlayEl = observedCards.get(cardEl);
+            if (!overlayEl || !overlayEl.isConnected) continue;
+            scheduleViewportSync();
+          }
+        })
+      : null;
 
   const getActiveOverlays = (): HTMLElement[] =>
     Array.from(document.querySelectorAll<HTMLElement>('.fixed.inset-0')).filter(
       (el) => el.dataset.modalIgnore !== 'true'
     );
+
+  const assignAnchorIfNew = (overlayEl: HTMLElement) => {
+    if (overlayAnchors.has(overlayEl)) return;
+    if (isOverlayExcludedFromAnchoring(overlayEl)) return;
+
+    // Only anchor when opened by a fresh, non-Gear user click/activation
+    if (!isFreshNonGearAnchor(lastTrigger)) return;
+
+    const claimed: CapturedAnchor = {
+      element: lastTrigger.element,
+      rect: { ...lastTrigger.rect },
+      isFromGear: false,
+      capturedAt: lastTrigger.capturedAt,
+    };
+    overlayAnchors.set(overlayEl, claimed);
+    // Clear so subsequent modals without a new trigger don't reuse an unrelated button
+    lastTrigger = null;
+
+    const cardEl = overlayEl.firstElementChild;
+    if (cardEl instanceof HTMLElement && resizeObserver && !observedCards.has(cardEl)) {
+      observedCards.set(cardEl, overlayEl);
+      resizeObserver.observe(cardEl);
+    }
+  };
+
+  const cleanupDisconnectedCards = () => {
+    if (!resizeObserver) return;
+    for (const [cardEl, overlayEl] of observedCards.entries()) {
+      if (!cardEl.isConnected || !overlayEl.isConnected) {
+        resizeObserver.unobserve(cardEl);
+        observedCards.delete(cardEl);
+      }
+    }
+  };
 
   const ensureActiveInputVisible = () => {
     const activeEl = document.activeElement;
@@ -186,11 +327,14 @@ export function installGlobalModalKeyboardController(): () => void {
   };
 
   const syncAllOverlays = () => {
+    cleanupDisconnectedCards();
     const overlays = getActiveOverlays();
     if (overlays.length === 0) return;
     const layout = computeModalViewportLayout(getVisualViewportSnapshot());
     for (const overlayEl of overlays) {
+      assignAnchorIfNew(overlayEl);
       syncModalOverlayLayout(overlayEl, layout);
+      syncAnchoredOverlay(overlayEl, layout);
     }
   };
 
@@ -203,6 +347,26 @@ export function installGlobalModalKeyboardController(): () => void {
       syncAllOverlays();
       ensureActiveInputVisible();
     });
+  };
+
+  const capturePointerTrigger = (e: Event) => {
+    const triggerEl = findTriggerElement(e.target);
+    if (!triggerEl) return;
+
+    const inGear = isElementInsideGearScope(triggerEl);
+    const rect = toAnchorRect(triggerEl.getBoundingClientRect());
+    lastTrigger = {
+      element: inGear ? null : triggerEl,
+      rect,
+      isFromGear: inGear,
+      capturedAt: Date.now(),
+    };
+  };
+
+  const captureKeyboardTrigger = (e: KeyboardEvent) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    if (e.target instanceof HTMLElement && INPUT_TAGS.has(e.target.tagName)) return;
+    capturePointerTrigger(e);
   };
 
   const handleFocusIn = (e: FocusEvent) => {
@@ -236,19 +400,27 @@ export function installGlobalModalKeyboardController(): () => void {
   };
 
   const observer = new MutationObserver((mutations) => {
+    let sawOverlay = false;
     for (const m of mutations) {
       for (const node of m.addedNodes) {
         if (containsOverlayElement(node)) {
-          scheduleViewportSync();
-          return;
+          sawOverlay = true;
+          break;
         }
       }
+      if (sawOverlay) break;
       for (const node of m.removedNodes) {
         if (containsOverlayElement(node)) {
-          scheduleViewportSync();
-          return;
+          sawOverlay = true;
+          break;
         }
       }
+      if (sawOverlay) break;
+    }
+    if (sawOverlay) {
+      // Run immediately so the anchored modal paints right below/above its trigger without flash
+      syncAllOverlays();
+      scheduleViewportSync();
     }
   });
 
@@ -258,6 +430,9 @@ export function installGlobalModalKeyboardController(): () => void {
   vv?.addEventListener('resize', scheduleViewportSync);
   vv?.addEventListener('scroll', scheduleViewportSync);
   window.addEventListener('resize', scheduleViewportSync);
+  window.addEventListener('scroll', scheduleViewportSync, true);
+  document.addEventListener('click', capturePointerTrigger, true);
+  document.addEventListener('keydown', captureKeyboardTrigger, true);
   document.addEventListener('focusin', handleFocusIn, true);
   observer.observe(document.body, { childList: true, subtree: true });
 
@@ -267,8 +442,13 @@ export function installGlobalModalKeyboardController(): () => void {
     vv?.removeEventListener('resize', scheduleViewportSync);
     vv?.removeEventListener('scroll', scheduleViewportSync);
     window.removeEventListener('resize', scheduleViewportSync);
+    window.removeEventListener('scroll', scheduleViewportSync, true);
+    document.removeEventListener('click', capturePointerTrigger, true);
+    document.removeEventListener('keydown', captureKeyboardTrigger, true);
     document.removeEventListener('focusin', handleFocusIn, true);
     observer.disconnect();
+    resizeObserver?.disconnect();
+    observedCards.clear();
     for (const overlayEl of getActiveOverlays()) {
       resetModalOverlayLayout(overlayEl);
     }

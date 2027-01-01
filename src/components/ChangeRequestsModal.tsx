@@ -20,6 +20,7 @@ interface ChangeRequestsModalProps {
   onToast: (msg: string) => void;
   onCleared?: () => void;
   onBack?: () => void;
+  dockedInGear?: boolean;
 }
 
 const ScrollableFadeRow: React.FC<{
@@ -301,6 +302,7 @@ export const ChangeRequestsModal: React.FC<ChangeRequestsModalProps> = ({
   onToast,
   onCleared,
   onBack,
+  dockedInGear = false,
 }) => {
   const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
   const [filterType, setFilterType] = useState<'all' | 'create' | 'update' | 'delete'>('all');
@@ -489,6 +491,40 @@ export const ChangeRequestsModal: React.FC<ChangeRequestsModalProps> = ({
               {errorMsg && (
                 <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
                   {errorMsg}
+                </div>
+              )}
+
+              {dockedInGear && showClearConfirm && isSuperAdmin && (
+                <div
+                  role="alertdialog"
+                  aria-label="تأكيد مسح الطلبات السابقة"
+                  className="rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-4 space-y-3"
+                >
+                  <div className="text-sm font-bold text-red-700 dark:text-red-300 flex items-center gap-2">
+                    <Icon name="alert-triangle" className="h-4 w-4 shrink-0" />
+                    <span>تأكيد مسح الطلبات السابقة</span>
+                  </div>
+                  <p className="text-xs leading-relaxed">
+                    سيتم حذف جميع طلبات التعديل السابقة نهائيًا، ولا يمكن التراجع.
+                  </p>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={clearingAll}
+                      onClick={() => setShowClearConfirm(false)}
+                      className="rounded-lg border border-slate-300 dark:border-slate-600 px-3.5 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      إلغاء
+                    </button>
+                    <button
+                      type="button"
+                      disabled={clearingAll}
+                      onClick={() => void handleConfirmClearAll()}
+                      className="rounded-lg bg-red-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                    >
+                      {clearingAll ? 'جارٍ الحذف...' : 'حذف'}
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -722,7 +758,7 @@ export const ChangeRequestsModal: React.FC<ChangeRequestsModalProps> = ({
         </div>
       </div>
 
-      {showClearConfirm && isSuperAdmin && (
+      {!dockedInGear && showClearConfirm && isSuperAdmin && (
         <div
           className="fixed inset-0 z-60 flex items-center justify-center bg-slate-900/60 p-4"
           dir="rtl"

@@ -96,6 +96,10 @@ import {
   canReviewChangeRequests,
   type AuthSessionContext,
 } from './changeRequestPolicy';
+import {
+  deduplicateChangeRequests,
+  filterNotificationsForAccount,
+} from './notificationSelectors';
 
 function getCurrentAuthSessionContext(): AuthSessionContext {
   const current = auth.currentUser;
@@ -1136,7 +1140,7 @@ export async function submitDeleteRequest(
 }
 
 export function subscribeChangeRequestsLive(
-  account: UserAccount,
+  account: UserAccount | null | undefined,
   onRequests: (requests: ChangeRequest[]) => void,
   onError?: (err: unknown) => void
 ): () => void {
@@ -1145,18 +1149,19 @@ export function subscribeChangeRequestsLive(
     onRequests([]);
     return () => {};
   }
-  const isAdminRole = canReviewChangeRequests(account, authCtx).allowed;
-  const q = isAdminRole
-    ? query(collection(db, 'change_requests'), orderBy('createdAt', 'desc'), limit(200))
-    : query(
-        collection(db, 'change_requests'),
-        where('requesterUid', '==', account.uid),
-        limit(100)
-      );
+  // Source-level permission enforcement: change-request notifications and review queue
+  // are strictly restricted to authorized admin / super_admin accounts only.
+  const canReview = canReviewChangeRequests(account, authCtx).allowed;
+  if (!canReview) {
+    void replaceAllCachedChangeRequests([]).catch(() => {});
+    onRequests([]);
+    return () => {};
+  }
+  const q = query(collection(db, 'change_requests'), orderBy('createdAt', 'desc'), limit(200));
   return onSnapshot(
     q,
     async (snap) => {
-      const list = snap.docs.map((d) => {
+      const rawList = snap.docs.map((d) => {
         const data = d.data() as Record<string, unknown>;
         return {
           ...(data as unknown as ChangeRequest),
@@ -1166,6 +1171,7 @@ export function subscribeChangeRequestsLive(
           ...(data.reviewedAt ? { reviewedAt: toMillis(data.reviewedAt) } : {}),
         };
       });
+      const list = deduplicateChangeRequests(rawList);
       await replaceAllCachedChangeRequests(list).catch(() => {});
       onRequests(list);
     },
@@ -1308,14 +1314,12 @@ export async function reviewChangeRequest(
       if (existing.deleted === true) {
         throw new Error('جهة الاتصال المستهدفة محذوفة مسبقاً؛ يرجى رفض الطلب');
       }
-      const batchId = generateSafeId('del');
       batch.set(doc(db, 'trash', existing.id), {
         ...existing,
         deleted: true,
         deletedBy: actor.uid,
         deletedByName: actor.displayName.slice(0, 120),
         deletedAt: serverTimestamp(),
-        batchId,
       });
       batch.update(contactRef, {
         deleted: true,
@@ -1413,10 +1417,15 @@ export async function fetchContactAuditLogs(
 }
 
 export function subscribeUserNotificationsLive(
-  account: UserAccount,
+  account: UserAccount | null | undefined,
   onNotifications: (items: UserNotification[]) => void,
   onError?: (err: unknown) => void
 ): () => void {
+  const authCtx = getCurrentAuthSessionContext();
+  if (!account || !account.active || !authCtx.isSignedIn || authCtx.uid !== account.uid) {
+    onNotifications([]);
+    return () => {};
+  }
   const q = query(
     collection(db, 'notifications'),
     where('userId', '==', account.uid),
@@ -1425,17 +1434,17 @@ export function subscribeUserNotificationsLive(
   return onSnapshot(
     q,
     (snap) => {
-      const items = snap.docs
-        .map((d) => {
-          const data = d.data() as Record<string, unknown>;
-          return {
-            ...(data as unknown as UserNotification),
-            id: d.id,
-            createdAt: toMillis(data.createdAt),
-            ...(data.readAt ? { readAt: toMillis(data.readAt) } : {}),
-          };
-        })
-        .sort((a, b) => b.createdAt - a.createdAt);
+      const rawItems = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          ...(data as unknown as UserNotification),
+          id: d.id,
+          createdAt: toMillis(data.createdAt),
+          ...(data.readAt ? { readAt: toMillis(data.readAt) } : {}),
+        };
+      });
+      // Defensive owner check + deduplication against duplicate notifications / double-counting
+      const items = filterNotificationsForAccount(account, rawItems, authCtx);
       onNotifications(items);
     },
     (err) => {
@@ -1445,27 +1454,40 @@ export function subscribeUserNotificationsLive(
 }
 
 export async function markNotificationRead(
-  _account: UserAccount,
+  account: UserAccount | null | undefined,
   notificationId: string
 ): Promise<void> {
+  const authCtx = getCurrentAuthSessionContext();
+  if (!account || !account.active || !authCtx.isSignedIn || authCtx.uid !== account.uid) {
+    throw new Error('يجب تسجيل الدخول بالحساب صاحب الإشعار لتعليم الإشعار كمقروء.');
+  }
+  const cleanId = notificationId.trim();
+  if (!cleanId) return;
   try {
-    await updateDoc(doc(db, 'notifications', notificationId), {
+    await updateDoc(doc(db, 'notifications', cleanId), {
       read: true,
       readAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `notifications/${notificationId}`);
+    handleFirestoreError(err, OperationType.UPDATE, `notifications/${cleanId}`);
   }
 }
 
 export async function markAllNotificationsRead(
-  _account: UserAccount,
+  account: UserAccount | null | undefined,
   unreadIds: string[]
 ): Promise<void> {
-  if (unreadIds.length === 0) return;
+  const authCtx = getCurrentAuthSessionContext();
+  if (!account || !account.active || !authCtx.isSignedIn || authCtx.uid !== account.uid) {
+    throw new Error('يجب تسجيل الدخول بالحساب صاحب الإشعارات لتعليمها كمقروءة.');
+  }
+  const uniqueIds = Array.from(
+    new Set(unreadIds.map((id) => String(id || '').trim()).filter(Boolean))
+  ).slice(0, 100);
+  if (uniqueIds.length === 0) return;
   try {
     const batch = writeBatch(db);
-    for (const id of unreadIds.slice(0, 100)) {
+    for (const id of uniqueIds) {
       batch.update(doc(db, 'notifications', id), { read: true, readAt: serverTimestamp() });
     }
     await batch.commit();
@@ -1545,7 +1567,7 @@ export async function softDeleteContacts(
   contacts: Contact[]
 ): Promise<void> {
   if (contacts.length === 0) return;
-  const batchId = generateSafeId('del');
+  const batchId = contacts.length > 1 ? generateSafeId('del') : undefined;
   try {
     const batch = writeBatch(db);
     for (const c of contacts) {
@@ -1555,7 +1577,7 @@ export async function softDeleteContacts(
         deletedBy: account.uid,
         deletedByName: account.displayName.slice(0, 120),
         deletedAt: serverTimestamp(),
-        batchId,
+        ...(batchId ? { batchId } : {}),
       });
       batch.update(doc(db, 'contacts', c.id), {
         deleted: true,

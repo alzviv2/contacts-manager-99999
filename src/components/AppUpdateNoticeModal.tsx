@@ -150,7 +150,7 @@ export const AppUpdateNoticeModal: React.FC<AppUpdateNoticeModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 overflow-y-auto"
+      className="fixed inset-0 z-[65] flex items-center justify-center bg-slate-900/60 p-4 overflow-y-auto"
       dir="rtl"
       onClick={() => {
         if (canCloseModal) {

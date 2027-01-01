@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Icon } from './Icon';
 import { SettingsBackButton } from './SettingsBackButton';
 import {
@@ -33,6 +33,8 @@ interface DuplicateAddressesModalProps {
   onToast?: (msg: string) => void;
   onClose: () => void;
   onBack?: () => void;
+  embedded?: boolean;
+  onSummaryCountChange?: (label: string | null) => void;
 }
 
 export const DuplicateAddressesModal: React.FC<DuplicateAddressesModalProps> = ({
@@ -44,6 +46,8 @@ export const DuplicateAddressesModal: React.FC<DuplicateAddressesModalProps> = (
   onToast,
   onClose,
   onBack,
+  embedded = false,
+  onSummaryCountChange,
 }) => {
   const isAuthorizedAdmin = PermissionService.can(
     account,
@@ -113,6 +117,15 @@ export const DuplicateAddressesModal: React.FC<DuplicateAddressesModalProps> = (
       ),
     [candidates, ignoredIds, selectedIds]
   );
+
+  useEffect(() => {
+    if (!embedded || !onSummaryCountChange) return;
+    onSummaryCountChange(
+      searchTerm.trim()
+        ? `النتائج: ${filteredCandidates.length} من ${candidates.length}`
+        : `عدد النتائج: ${candidates.length}`
+    );
+  }, [candidates.length, embedded, filteredCandidates.length, onSummaryCountChange, searchTerm]);
 
   if (!isAuthorizedAdmin) {
     return null;
@@ -325,17 +338,17 @@ export const DuplicateAddressesModal: React.FC<DuplicateAddressesModalProps> = (
     }
   };
 
-  return (
+  const content = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-4"
-      dir="rtl"
-      onClick={onClose}
+      className={
+        embedded
+          ? 'flex flex-col flex-1 min-h-0 overflow-hidden'
+          : 'w-[90vw] max-w-full h-auto rounded-2xl border theme-surface shadow-2xl flex flex-col max-h-[90dvh]'
+      }
+      onClick={embedded ? undefined : (e) => e.stopPropagation()}
     >
-      <div
-        className="w-[90vw] max-w-full h-auto rounded-2xl border theme-surface shadow-2xl flex flex-col max-h-[90dvh]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
+      {/* Header (hidden when embedded in unified hub) */}
+      {!embedded && (
         <div className="flex items-center justify-between border-b theme-border px-5 sm:px-6 py-4 shrink-0 gap-3">
           <div className="flex items-center gap-3 min-w-0">
             {onBack && <SettingsBackButton onClick={onBack} />}
@@ -367,6 +380,7 @@ export const DuplicateAddressesModal: React.FC<DuplicateAddressesModalProps> = (
             <Icon name="x" className="h-5 w-5" />
           </button>
         </div>
+      )}
 
         {/* Status / Undo / Error Banners */}
         {(undoEntry || statusMsg || errorMsg) && (
@@ -460,7 +474,11 @@ export const DuplicateAddressesModal: React.FC<DuplicateAddressesModalProps> = (
 
         {/* Confirm Apply Dialog Bar */}
         {showConfirmApply && selectedCandidatesToApply.length > 0 && (
-          <div className="mx-5 sm:mx-6 mt-3 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+          <div
+            role="alertdialog"
+            aria-label="تأكيد التطبيق"
+            className="mx-5 sm:mx-6 mt-3 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0"
+          >
             <div className="flex items-start gap-2.5">
               <Icon name="alert-triangle" className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
               <div className="text-xs sm:text-sm text-amber-950 dark:text-amber-100 leading-relaxed">
@@ -491,7 +509,7 @@ export const DuplicateAddressesModal: React.FC<DuplicateAddressesModalProps> = (
         )}
 
         {/* Results List */}
-        <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-3">
+        <div className="p-5 sm:p-6 overflow-y-auto flex-1 min-h-0 space-y-3">
           {candidates.length === 0 ? (
             <div className="rounded-2xl border border-dashed theme-border p-8 text-center space-y-2">
               <div className="text-sm font-bold">لا توجد عناوين مكررة</div>
@@ -710,15 +728,30 @@ export const DuplicateAddressesModal: React.FC<DuplicateAddressesModalProps> = (
           <div className="text-xs theme-muted-text tabular-nums">
             المحدد للتطبيق: <strong>{selectedCandidatesToApply.length}</strong>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl border theme-border px-4 py-2 text-xs font-semibold hover:bg-black/5 dark:hover:bg-white/10"
-          >
-            إغلاق
-          </button>
+          {!embedded && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border theme-border px-4 py-2 text-xs font-semibold hover:bg-black/5 dark:hover:bg-white/10"
+            >
+              إغلاق
+            </button>
+          )}
         </div>
-      </div>
+    </div>
+  );
+
+  if (embedded) {
+    return content;
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-4"
+      dir="rtl"
+      onClick={onClose}
+    >
+      {content}
     </div>
   );
 };

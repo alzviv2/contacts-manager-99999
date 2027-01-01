@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icon';
+import { SettingsBackButton } from './SettingsBackButton';
 import {
   compareDatabasesAsync,
   type ComparisonProgressInfo,
@@ -14,6 +15,8 @@ interface DatabaseComparisonModalProps {
   latestBackup: BackupMetadata | null;
   prefetchedBackupContacts?: Contact[] | null;
   onClose: () => void;
+  embedded?: boolean;
+  onBack?: () => void;
 }
 
 type DetailKind = 'added' | 'modified' | 'deleted';
@@ -74,6 +77,8 @@ export const DatabaseComparisonModal: React.FC<DatabaseComparisonModalProps> = (
   latestBackup,
   prefetchedBackupContacts,
   onClose,
+  embedded = false,
+  onBack,
 }) => {
   const [loading, setLoading] = useState(true);
   const [progress, setProgress] = useState<ComparisonProgressInfo>({
@@ -204,23 +209,22 @@ export const DatabaseComparisonModal: React.FC<DatabaseComparisonModalProps> = (
     (result?.summary.modifiedCount ?? 0) + (result?.summary.formatOnlyCount ?? 0);
   const deletedCount = result?.summary.cloudOnlyCount ?? 0;
 
-  return (
-    <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/60 p-3 sm:p-4"
-      dir="rtl"
-    >
-      <div className="w-[95vw] max-w-3xl rounded-2xl border border-slate-200 dark:border-slate-700 theme-surface shadow-2xl flex flex-col max-h-[88dvh] overflow-hidden">
+  const innerContent = (
+    <>
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700 px-5 py-3.5 shrink-0">
-          <div className="min-w-0">
-            <h2 className="text-base font-bold truncate">
-              تفاصيل التغييرات منذ آخر نسخة احتياطية
-            </h2>
-            {latestBackup && (
-              <p className="text-xs theme-muted-text truncate mt-0.5 tabular-nums">
-                {new Date(latestBackup.createdAt).toLocaleString('ar-YE-u-nu-latn')}
-              </p>
-            )}
+          <div className="flex items-center gap-2.5 min-w-0">
+            {onBack && <SettingsBackButton onClick={onBack} />}
+            <div className="min-w-0">
+              <h2 className="text-base font-bold truncate">
+                تفاصيل التغييرات منذ آخر نسخة احتياطية
+              </h2>
+              {latestBackup && (
+                <p className="text-xs theme-muted-text truncate mt-0.5 tabular-nums">
+                  {new Date(latestBackup.createdAt).toLocaleString('ar-YE-u-nu-latn')}
+                </p>
+              )}
+            </div>
           </div>
           <button
             type="button"
@@ -369,6 +373,24 @@ export const DatabaseComparisonModal: React.FC<DatabaseComparisonModalProps> = (
             إغلاق
           </button>
         </div>
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <div className="flex flex-col flex-1 min-h-0 overflow-hidden" dir="rtl">
+        {innerContent}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/60 p-3 sm:p-4"
+      dir="rtl"
+    >
+      <div className="w-[95vw] max-w-3xl rounded-2xl border border-slate-200 dark:border-slate-700 theme-surface shadow-2xl flex flex-col max-h-[88dvh] overflow-hidden">
+        {innerContent}
       </div>
     </div>
   );

@@ -283,8 +283,6 @@ export type ThemeId =
   // Forest (2)
   | 'forest'
   | 'forest_royal_blue'
-  // Ocean (1)
-  | 'ocean'
   // Light (2)
   | 'light_stained_glass'
   | 'light'
@@ -296,12 +294,11 @@ export type ThemeId =
   | 'sunset_sunrise'
   | 'sunset_autumn'
   | 'sunset_coffee'
-  // Dark (6)
+  // Dark (5)
   | 'dark_volcanic'
   | 'dark_desert_night'
   | 'dark_lightning'
   | 'dark_royal'
-  | 'dark'
   | 'dark_neon';
 
 export type ContactViewMode = 'detailed' | 'classic';

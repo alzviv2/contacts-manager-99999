@@ -16,8 +16,9 @@ import {
   getThemeIconName,
 } from './components/Icon';
 import {
-  getDistrictsForLocation,
   getSelectableGovernorates,
+  normalizeArabicText,
+  PRIMARY_GOVERNORATES,
 } from './data/yemenData';
 import {
   applyAuthPersistence,
@@ -36,6 +37,7 @@ import {
   applyContactFindReplaceUpdates,
   checkUsernameAvailability,
   createCloudBackup,
+  emptyEntireTrash,
   ensureUserAccount,
   fetchAppUpdateConfig,
   fetchBackupScheduleSetting,
@@ -67,7 +69,7 @@ import {
   validatePasswordInput,
   validateUsernameFormat,
 } from './services/authHelpers';
-import type { ExportFormat } from './services/exportEngine';
+import { exportContacts, type ExportFormat } from './services/exportEngine';
 import {
   cacheSessionAccount,
   clearUserSessionCache,
@@ -98,6 +100,10 @@ import {
   canDirectWriteContact,
   canReviewChangeRequests,
 } from './services/changeRequestPolicy';
+import {
+  computeGearBadgeBreakdown,
+  filterNotificationsForAccount,
+} from './services/notificationSelectors';
 import {
   clearDismissedUpdateVersionCode,
   evaluateAppUpdate,
@@ -149,51 +155,22 @@ import {
 import { SettingsBackButton } from './components/SettingsBackButton';
 import { SettingsGearButton } from './components/SettingsGearButton';
 
-const AccountsModal = React.lazy(() =>
-  import('./components/AccountsModal').then((m) => ({ default: m.AccountsModal }))
-);
-const AppUpdateAdminModal = React.lazy(() =>
-  import('./components/AppUpdateAdminModal').then((m) => ({ default: m.AppUpdateAdminModal }))
-);
-const AppUpdateNoticeModal = React.lazy(() =>
-  import('./components/AppUpdateNoticeModal').then((m) => ({ default: m.AppUpdateNoticeModal }))
-);
-const AuditLogsModal = React.lazy(() =>
-  import('./components/AuditLogsModal').then((m) => ({ default: m.AuditLogsModal }))
-);
-const BackupsModal = React.lazy(() =>
-  import('./components/BackupsModal').then((m) => ({ default: m.BackupsModal }))
-);
-const ChangeRequestsModal = React.lazy(() =>
-  import('./components/ChangeRequestsModal').then((m) => ({ default: m.ChangeRequestsModal }))
-);
-const ContactCardMenuModal = React.lazy(() =>
-  import('./components/ContactCardMenuModal').then((m) => ({ default: m.ContactCardMenuModal }))
-);
-const ContactFormModal = React.lazy(() =>
-  import('./components/ContactFormModal').then((m) => ({ default: m.ContactFormModal }))
-);
-const DuplicateAddressesModal = React.lazy(() =>
-  import('./components/DuplicateAddressesModal').then((m) => ({ default: m.DuplicateAddressesModal }))
-);
-const ExportModal = React.lazy(() =>
-  import('./components/ExportModal').then((m) => ({ default: m.ExportModal }))
-);
-const FindReplaceModal = React.lazy(() =>
-  import('./components/FindReplaceModal').then((m) => ({ default: m.FindReplaceModal }))
-);
-const ForgotPasswordModal = React.lazy(() =>
-  import('./components/ForgotPasswordModal').then((m) => ({ default: m.ForgotPasswordModal }))
-);
-const GlobalDuplicatesModal = React.lazy(() =>
-  import('./components/GlobalDuplicatesModal').then((m) => ({ default: m.GlobalDuplicatesModal }))
-);
-const ImportModal = React.lazy(() =>
-  import('./components/ImportModal').then((m) => ({ default: m.ImportModal }))
-);
-const TrashModal = React.lazy(() =>
-  import('./components/TrashModal').then((m) => ({ default: m.TrashModal }))
-);
+import { AccountsModal } from './components/AccountsModal';
+import { AppUpdateAdminModal } from './components/AppUpdateAdminModal';
+import { AppUpdateNoticeModal } from './components/AppUpdateNoticeModal';
+import { AuditLogsModal } from './components/AuditLogsModal';
+import { BackupsModal } from './components/BackupsModal';
+import { ChangeRequestsModal } from './components/ChangeRequestsModal';
+import { ContactCardMenuModal } from './components/ContactCardMenuModal';
+import { ContactFormModal } from './components/ContactFormModal';
+import { ExportModal } from './components/ExportModal';
+import { ForgotPasswordModal } from './components/ForgotPasswordModal';
+import { ImportModal } from './components/ImportModal';
+import {
+  SearchInspectionHubModal,
+  type SearchInspectionHubTab,
+} from './components/SearchInspectionHubModal';
+import { TrashModal } from './components/TrashModal';
 import {
   checkSavedAccountIdleStatus,
   listSavedAccounts,
@@ -226,6 +203,7 @@ type SettingsNavKind =
   | 'import'
   | 'trash'
   | 'audit_logs'
+  | 'search_inspection_hub'
   | 'duplicate_addresses'
   | 'global_duplicates'
   | 'find_replace'
@@ -236,6 +214,10 @@ type SettingsNavKind =
 
 type SettingsNavEntry = {
   kind: SettingsNavKind;
+  hubTab?: SearchInspectionHubTab;
+  exportFormat?: ExportFormat;
+  trashEmptyConfirm?: boolean;
+  backupsFocusSection?: 'create' | 'restore' | 'restore_latest';
   gearScrollTop?: number;
   gearSearchQuery?: string;
   gearShowInlineReplace?: boolean;
@@ -346,6 +328,7 @@ function ContactsDirectoryApp() {
   const settingsCurrentRef = useRef<SettingsNavEntry | null>(null);
   const settingsHistoryDepthRef = useRef(0);
   const [hasSettingsBack, setHasSettingsBack] = useState(false);
+  const [activeSettingsNavEntry, setActiveSettingsNavEntry] = useState<SettingsNavEntry | null>(null);
 
   const setSwitchingAccountMode = useCallback(
     (active: boolean, originUid: string | null = null) => {
@@ -432,7 +415,16 @@ function ContactsDirectoryApp() {
     PermissionService.getVersion()
   );
   const [showAllMenuModal, setShowAllMenuModal] = useState(false);
+  const [isClosingSettingsDrawer, setIsClosingSettingsDrawer] = useState(false);
+  const settingsDrawerCloseTimerRef = useRef<number | null>(null);
   const [settingsSearchQuery, setSettingsSearchQuery] = useState('');
+  const [expandedSettingsItems, setExpandedSettingsItems] = useState<Record<string, boolean>>({});
+  const toggleSettingsItem = useCallback((itemKey: string) => {
+    setExpandedSettingsItems((prev) => ({
+      ...prev,
+      [itemKey]: !prev[itemKey],
+    }));
+  }, []);
   const [showDisplaySizeModal, setShowDisplaySizeModal] = useState(false);
   const [displayModalSection, setDisplayModalSection] = useState<'font' | 'card' | 'theme'>('theme');
   const [showQuickThemeBar, setShowQuickThemeBar] = useState(false);
@@ -443,7 +435,7 @@ function ContactsDirectoryApp() {
   const [expandedQuickGroup, setExpandedQuickGroup] = useState<ThemeGroupId | null>(null);
   const [showSortMenu, setShowSortMenu] = useState(false);
   const [showGeoFilter, setShowGeoFilter] = useState(
-    () => Boolean(prefs.filterGovernorate || prefs.filterDistrict)
+    () => Boolean(prefs.filterGovernorate)
   );
 
   useEffect(() => {
@@ -457,6 +449,13 @@ function ContactsDirectoryApp() {
   }, [settingsSearchQuery, inlineReplaceText, inlineFindScope, showInlineReplace]);
 
   useEffect(() => {
+    if (!showAllMenuModal) {
+      if (settingsDrawerCloseTimerRef.current !== null) {
+        window.clearTimeout(settingsDrawerCloseTimerRef.current);
+        settingsDrawerCloseTimerRef.current = null;
+      }
+      setIsClosingSettingsDrawer(false);
+    }
     if (!showAllMenuModal && !settingsCurrentRef.current) {
       setSettingsSearchQuery('');
       setShowInlineReplace(false);
@@ -464,6 +463,15 @@ function ContactsDirectoryApp() {
       setShowDuplicateGroupsOnly(false);
     }
   }, [showAllMenuModal]);
+
+  useEffect(() => {
+    return () => {
+      if (settingsDrawerCloseTimerRef.current !== null) {
+        window.clearTimeout(settingsDrawerCloseTimerRef.current);
+        settingsDrawerCloseTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Selection & Undo
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -545,18 +553,31 @@ function ContactsDirectoryApp() {
   const [showContactModal, setShowContactModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+  const [exportInitialFormat, setExportInitialFormat] = useState<ExportFormat>('xlsx');
   const [singleExportContact, setSingleExportContact] = useState<Contact | null>(null);
+  const [gearExportFormat, setGearExportFormat] = useState<ExportFormat>('xlsx');
+  const [gearExportScope, setGearExportScope] = useState<
+    'all' | 'selected' | 'batch' | 'governorate'
+  >('all');
+  const [gearExportBatch, setGearExportBatch] = useState('');
+  const [gearExportGov, setGearExportGov] = useState('');
+  const [gearExporting, setGearExporting] = useState(false);
   const [showTrashModal, setShowTrashModal] = useState(false);
+  const [trashInitialEmptyConfirm, setTrashInitialEmptyConfirm] = useState(false);
   const [trashCount, setTrashCount] = useState<number>(0);
+  const [gearEmptyingTrash, setGearEmptyingTrash] = useState(false);
+  const [gearCreatingBackup, setGearCreatingBackup] = useState(false);
   const [showAuditModal, setShowAuditModal] = useState(false);
   const [showAccountsModal, setShowAccountsModal] = useState(false);
   const [showBackupsModal, setShowBackupsModal] = useState(false);
+  const [backupsInitialFocus, setBackupsInitialFocus] = useState<
+    'create' | 'restore' | 'restore_latest' | undefined
+  >(undefined);
   const [showChangeRequestsModal, setShowChangeRequestsModal] = useState(false);
-  const [showDuplicateAddressesModal, setShowDuplicateAddressesModal] = useState(false);
-  const [showGlobalDuplicatesModal, setShowGlobalDuplicatesModal] = useState(false);
+  const [showSearchInspectionHub, setShowSearchInspectionHub] = useState(false);
+  const [hubInitialTab, setHubInitialTab] = useState<SearchInspectionHubTab>('find_replace');
   const [duplicateAddressUndoEntry, setDuplicateAddressUndoEntry] =
     useState<DuplicateAddressUndoEntry | null>(null);
-  const [showFindReplaceModal, setShowFindReplaceModal] = useState(false);
   const [findReplaceUndoEntry, setFindReplaceUndoEntry] =
     useState<FindReplaceUndoEntry | null>(null);
   const [copiedWebLink, setCopiedWebLink] = useState(false);
@@ -572,16 +593,17 @@ function ContactsDirectoryApp() {
 
   const closeAllSettingsSubModals = useCallback(() => {
     setShowExportModal(false);
+    setExportInitialFormat('xlsx');
     setSingleExportContact(null);
     setShowChangeRequestsModal(false);
     setShowImportModal(false);
     setShowTrashModal(false);
+    setTrashInitialEmptyConfirm(false);
     setShowAuditModal(false);
-    setShowDuplicateAddressesModal(false);
-    setShowGlobalDuplicatesModal(false);
-    setShowFindReplaceModal(false);
+    setShowSearchInspectionHub(false);
     setShowAccountsModal(false);
     setShowBackupsModal(false);
+    setBackupsInitialFocus(undefined);
     setShowAppUpdateAdminModal(false);
   }, []);
 
@@ -590,6 +612,7 @@ function ContactsDirectoryApp() {
       settingsStackRef.current = [];
       settingsCurrentRef.current = null;
       setHasSettingsBack(false);
+      setActiveSettingsNavEntry(null);
       setSwitchingAccountMode(false, null);
       if (unwindHistory && typeof window !== 'undefined' && settingsHistoryDepthRef.current > 0) {
         const depth = settingsHistoryDepthRef.current;
@@ -606,26 +629,16 @@ function ContactsDirectoryApp() {
       if (entry.kind === 'gear') {
         const isBottom = settingsStackRef.current.length === 0;
         settingsCurrentRef.current = isBottom ? null : entry;
+        setActiveSettingsNavEntry(null);
         setSwitchingAccountMode(false, null);
         setShowAuthModal(false);
-        setSettingsSearchQuery(entry.gearSearchQuery ?? '');
-        setShowInlineReplace(Boolean(entry.gearShowInlineReplace));
-        setShowReplaceAllConfirm(Boolean(entry.gearShowReplaceAllConfirm));
-        setShowDuplicateGroupsOnly(Boolean(entry.gearShowDuplicateGroupsOnly));
         setShowAllMenuModal(true);
-        const savedScroll = entry.gearScrollTop ?? 0;
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            if (settingsScrollRef.current) {
-              settingsScrollRef.current.scrollTop = savedScroll;
-            }
-          });
-        });
         return;
       }
 
       settingsCurrentRef.current = entry;
-      setShowAllMenuModal(false);
+      setActiveSettingsNavEntry(entry);
+      setShowAllMenuModal(true);
       if (entry.kind === 'switch_account') {
         setAuthError('');
         setAuthSuccess('');
@@ -641,6 +654,7 @@ function ContactsDirectoryApp() {
       setShowAuthModal(false);
       switch (entry.kind) {
         case 'export':
+          setExportInitialFormat(entry.exportFormat ?? 'xlsx');
           setShowExportModal(true);
           break;
         case 'change_requests':
@@ -650,24 +664,33 @@ function ContactsDirectoryApp() {
           setShowImportModal(true);
           break;
         case 'trash':
+          setTrashInitialEmptyConfirm(Boolean(entry.trashEmptyConfirm));
           setShowTrashModal(true);
           break;
         case 'audit_logs':
           setShowAuditModal(true);
           break;
+        case 'search_inspection_hub':
+          setHubInitialTab(entry.hubTab ?? 'find_replace');
+          setShowSearchInspectionHub(true);
+          break;
         case 'duplicate_addresses':
-          setShowDuplicateAddressesModal(true);
+          setHubInitialTab('duplicate_addresses');
+          setShowSearchInspectionHub(true);
           break;
         case 'global_duplicates':
-          setShowGlobalDuplicatesModal(true);
+          setHubInitialTab('global_duplicates');
+          setShowSearchInspectionHub(true);
           break;
         case 'find_replace':
-          setShowFindReplaceModal(true);
+          setHubInitialTab('find_replace');
+          setShowSearchInspectionHub(true);
           break;
         case 'accounts':
           setShowAccountsModal(true);
           break;
         case 'backups':
+          setBackupsInitialFocus(entry.backupsFocusSection);
           setShowBackupsModal(true);
           break;
         case 'app_updates':
@@ -680,46 +703,59 @@ function ContactsDirectoryApp() {
 
   const openSettingsSubPage = useCallback(
     (target: SettingsNavEntry, openAction?: () => void) => {
-      let snapshot: SettingsNavEntry | null = null;
-      if (showAllMenuModal) {
-        snapshot = {
+      const current = settingsCurrentRef.current;
+      const isDrillingWithinSwitchAccount = Boolean(
+        current && current.kind === 'switch_account' && target.kind === 'switch_account'
+      );
+      const isOpeningFirstSubPane = !current || current.kind === 'gear';
+
+      if (isOpeningFirstSubPane) {
+        settingsStackRef.current.push({
           kind: 'gear',
           gearScrollTop: settingsScrollRef.current?.scrollTop ?? 0,
           gearSearchQuery: settingsSearchQuery,
           gearShowInlineReplace: showInlineReplace,
           gearShowReplaceAllConfirm: showReplaceAllConfirm,
           gearShowDuplicateGroupsOnly: showDuplicateGroupsOnly,
-        };
-      } else if (settingsCurrentRef.current) {
-        snapshot = {
-          ...settingsCurrentRef.current,
-          ...(settingsCurrentRef.current.kind === 'switch_account'
-            ? { authViewMode, passwordPromptAccount }
-            : {}),
-        };
+        });
+        if (typeof window !== 'undefined' && window.history?.pushState) {
+          const nextDepth = settingsHistoryDepthRef.current + 1;
+          settingsHistoryDepthRef.current = nextDepth;
+          const prevState =
+            window.history.state && typeof window.history.state === 'object'
+              ? window.history.state
+              : {};
+          window.history.pushState({ ...prevState, __settingsNavDepth: nextDepth }, '');
+        }
+      } else if (isDrillingWithinSwitchAccount && current) {
+        settingsStackRef.current.push({
+          ...current,
+          authViewMode,
+          passwordPromptAccount,
+        });
+        if (typeof window !== 'undefined' && window.history?.pushState) {
+          const nextDepth = settingsHistoryDepthRef.current + 1;
+          settingsHistoryDepthRef.current = nextDepth;
+          const prevState =
+            window.history.state && typeof window.history.state === 'object'
+              ? window.history.state
+              : {};
+          window.history.pushState({ ...prevState, __settingsNavDepth: nextDepth }, '');
+        }
       }
 
-      if (snapshot) {
-        settingsStackRef.current.push(snapshot);
-      }
       settingsCurrentRef.current = target;
       setHasSettingsBack(settingsStackRef.current.length > 0);
-
-      if (typeof window !== 'undefined' && window.history?.pushState) {
-        const nextDepth = settingsHistoryDepthRef.current + 1;
-        settingsHistoryDepthRef.current = nextDepth;
-        const prevState =
-          window.history.state && typeof window.history.state === 'object'
-            ? window.history.state
-            : {};
-        window.history.pushState({ ...prevState, __settingsNavDepth: nextDepth }, '');
-      }
+      setActiveSettingsNavEntry(target);
 
       if (target.kind !== 'switch_account') {
         closeAllSettingsSubModals();
         setSwitchingAccountMode(false, null);
+        setShowAuthModal(false);
+      } else {
+        closeAllSettingsSubModals();
       }
-      setShowAllMenuModal(false);
+      setShowAllMenuModal(true);
       openAction?.();
     },
     [
@@ -728,7 +764,6 @@ function ContactsDirectoryApp() {
       passwordPromptAccount,
       setSwitchingAccountMode,
       settingsSearchQuery,
-      showAllMenuModal,
       showDuplicateGroupsOnly,
       showInlineReplace,
       showReplaceAllConfirm,
@@ -752,14 +787,41 @@ function ContactsDirectoryApp() {
     popSettingsNav();
   }, [popSettingsNav]);
 
+  const closeSettingsSubPaneOnly = useCallback(() => {
+    closeAllSettingsSubModals();
+    if (isSwitchingAccountRef.current || settingsCurrentRef.current?.kind === 'switch_account') {
+      setShowAuthModal(false);
+    }
+    clearSettingsNav(true);
+    setShowAllMenuModal(true);
+  }, [clearSettingsNav, closeAllSettingsSubModals]);
+
   const closeSettingsCompletely = useCallback(() => {
     closeAllSettingsSubModals();
     setShowAllMenuModal(false);
-    if (isSwitchingAccountRef.current) {
+    if (isSwitchingAccountRef.current || settingsCurrentRef.current?.kind === 'switch_account') {
       setShowAuthModal(false);
     }
     clearSettingsNav(true);
   }, [clearSettingsNav, closeAllSettingsSubModals]);
+
+  const requestCloseSettingsDrawer = useCallback(() => {
+    if (isClosingSettingsDrawer) return;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) {
+      closeSettingsCompletely();
+      return;
+    }
+    setIsClosingSettingsDrawer(true);
+    settingsDrawerCloseTimerRef.current = window.setTimeout(() => {
+      settingsDrawerCloseTimerRef.current = null;
+      setIsClosingSettingsDrawer(false);
+      closeSettingsCompletely();
+    }, 180);
+  }, [isClosingSettingsDrawer, closeSettingsCompletely]);
 
   const handleOpenSwitchAccount = useCallback(() => {
     const originUid = account?.uid ?? auth.currentUser?.uid ?? null;
@@ -823,9 +885,7 @@ function ContactsDirectoryApp() {
       showAllMenuModal ||
       showDisplaySizeModal ||
       menuContact ||
-      showFindReplaceModal ||
-      showDuplicateAddressesModal ||
-      showGlobalDuplicatesModal ||
+      showSearchInspectionHub ||
       showContactModal ||
       showImportModal ||
       showExportModal ||
@@ -889,7 +949,9 @@ function ContactsDirectoryApp() {
         }
         if (!navigator.onLine && cachedAccount && cachedAccount.active) {
           setAccount(cachedAccount);
-          setChangeRequests(cachedReqs);
+          setChangeRequests(
+            canReviewChangeRequests(cachedAccount).allowed ? cachedReqs : []
+          );
         }
       } catch (err) {
         void logTechnicalErrorSilently('offline_boot', err);
@@ -1103,31 +1165,32 @@ function ContactsDirectoryApp() {
     };
   }, [authReady]);
 
-  // Authenticated-only live Firestore subscriptions (change requests, permission policies, notifications)
+  // Authenticated-only live Firestore subscriptions (permission policies & personal notifications)
   useEffect(() => {
-    if (!authReady || !account || !account.active) return;
-    if (!auth.currentUser) return;
-    if (auth.currentUser.uid !== account.uid) return;
+    const currentUser = auth.currentUser;
+    if (
+      !authReady ||
+      !account ||
+      !account.active ||
+      !currentUser ||
+      currentUser.uid !== account.uid
+    ) {
+      setNotifications((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
 
-    const unsubRequests = subscribeChangeRequestsLive(
-      account,
-      (liveReqs) => {
-        setChangeRequests(liveReqs);
-      },
-      (err) => {
-        if (isFirestoreQuotaError(err)) {
-          setGeoQuotaNotice(FIRESTORE_QUOTA_ERROR_AR);
-        }
-        void logTechnicalErrorSilently('change_requests_snapshot', err);
-      }
-    );
+    const authCtx = {
+      isSignedIn: true,
+      uid: currentUser.uid,
+      emailVerified: Boolean(currentUser.emailVerified || emailVerifiedState),
+    };
 
     const unsubPolicies = subscribePermissionPoliciesForUser(account);
 
     const unsubNotifications = subscribeUserNotificationsLive(
       account,
       (liveNotifs) => {
-        setNotifications(liveNotifs);
+        setNotifications(filterNotificationsForAccount(account, liveNotifs, authCtx));
       },
       (err) => {
         if (isFirestoreQuotaError(err)) {
@@ -1138,9 +1201,9 @@ function ContactsDirectoryApp() {
     );
 
     return () => {
-      unsubRequests();
       unsubPolicies();
       unsubNotifications();
+      setNotifications((prev) => (prev.length === 0 ? prev : []));
     };
   }, [authReady, account?.uid, account?.active]);
 
@@ -1895,9 +1958,7 @@ function ContactsDirectoryApp() {
       setShowImportModal(false);
       setShowExportModal(false);
       setShowContactModal(false);
-      setShowDuplicateAddressesModal(false);
-      setShowGlobalDuplicatesModal(false);
-      setShowFindReplaceModal(false);
+      setShowSearchInspectionHub(false);
       setShowForgotPasswordModal(false);
       setEditingContact(null);
       setMenuContact(null);
@@ -2081,15 +2142,7 @@ function ContactsDirectoryApp() {
     [showGeoFilter, customDistricts, contacts]
   );
 
-  const availableFilterDistricts = useMemo(
-    () =>
-      showGeoFilter && prefs.filterGovernorate
-        ? getDistrictsForLocation('', prefs.filterGovernorate, customDistricts, contacts)
-        : [],
-    [showGeoFilter, prefs.filterGovernorate, customDistricts, contacts]
-  );
-
-  // Smart Search + Exclusive Filter (currentFilter: all | batch... | nobatch | favorites) + Geo Filters + Sort
+  // Smart Search + Exclusive Filter (currentFilter: all | batch... | nobatch | favorites) + Governorate Filter + Sort
   const filteredContacts = useMemo(() => {
     const activeBatch = currentFilter.startsWith('batch') ? currentFilter.slice(5) : '';
     let list = searchIndexedContacts(
@@ -2098,8 +2151,8 @@ function ContactsDirectoryApp() {
       {
         filterBatch: activeBatch,
         filterGovernorate: prefs.filterGovernorate,
-        filterDistrict: prefs.filterDistrict,
-        filterSubDistrict: prefs.filterSubDistrict,
+        filterDistrict: '',
+        filterSubDistrict: '',
       },
       prefs.sortOrder
     );
@@ -2114,8 +2167,6 @@ function ContactsDirectoryApp() {
     searchQuery,
     currentFilter,
     prefs.filterGovernorate,
-    prefs.filterDistrict,
-    prefs.filterSubDistrict,
     prefs.sortOrder,
     favoriteIds,
   ]);
@@ -2127,8 +2178,6 @@ function ContactsDirectoryApp() {
     searchQuery,
     currentFilter,
     prefs.filterGovernorate,
-    prefs.filterDistrict,
-    prefs.filterSubDistrict,
     prefs.sortOrder,
   ]);
 
@@ -2254,6 +2303,40 @@ function ContactsDirectoryApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [account, emailVerifiedState, permissionsVersion]
   );
+
+  // Authorized-only live change_requests subscription (separated from permission policies to avoid re-subscribe loops)
+  useEffect(() => {
+    const currentUser = auth.currentUser;
+    if (
+      !authReady ||
+      !account ||
+      !account.active ||
+      !currentUser ||
+      currentUser.uid !== account.uid ||
+      !canReviewRequests
+    ) {
+      setChangeRequests((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
+
+    const unsubRequests = subscribeChangeRequestsLive(
+      account,
+      (liveReqs) => {
+        setChangeRequests(liveReqs);
+      },
+      (err) => {
+        if (isFirestoreQuotaError(err)) {
+          setGeoQuotaNotice(FIRESTORE_QUOTA_ERROR_AR);
+        }
+        void logTechnicalErrorSilently('change_requests_snapshot', err);
+      }
+    );
+
+    return () => {
+      unsubRequests();
+      setChangeRequests((prev) => (prev.length === 0 ? prev : []));
+    };
+  }, [authReady, account?.uid, account?.active, account?.role, emailVerifiedState, canReviewRequests]);
   const canUseInlineReplace = Boolean(
     canSetting('settings.find_replace') && isOnline && account && account.active
   );
@@ -2277,6 +2360,173 @@ function ContactsDirectoryApp() {
     [account, permissionsVersion, showToast]
   );
 
+  const gearExportBatches = useMemo(
+    () =>
+      Array.from(new Set(contacts.map((c) => c.batchNumber.trim()).filter(Boolean))).sort(),
+    [contacts]
+  );
+
+  const gearExportGovernorates = useMemo(() => {
+    const base = getSelectableGovernorates([], contacts);
+    const seen = new Set(base.map((g) => normalizeArabicText(g)));
+    const extra: string[] = [];
+    for (const c of contacts) {
+      const gov = (c.governorate || '').trim();
+      if (!gov) continue;
+      const norm = normalizeArabicText(gov);
+      if (norm && !seen.has(norm)) {
+        seen.add(norm);
+        extra.push(gov);
+      }
+    }
+    return [...base, ...extra.sort((a, b) => a.localeCompare(b, 'ar'))];
+  }, [contacts]);
+
+  const effectiveGearExportScope =
+    gearExportScope === 'selected' && selectedContacts.length === 0
+      ? 'all'
+      : gearExportScope;
+  const effectiveGearExportBatch = gearExportBatches.includes(gearExportBatch)
+    ? gearExportBatch
+    : gearExportBatches[0] || '';
+  const effectiveGearExportGov = gearExportGovernorates.includes(gearExportGov)
+    ? gearExportGov
+    : gearExportGovernorates[0] || PRIMARY_GOVERNORATES[0];
+
+  const gearExportTargets = useMemo(() => {
+    switch (effectiveGearExportScope) {
+      case 'selected':
+        return selectedContacts;
+      case 'batch':
+        return contacts.filter((c) => c.batchNumber.trim() === effectiveGearExportBatch);
+      case 'governorate': {
+        const normGov = normalizeArabicText(effectiveGearExportGov);
+        return contacts.filter((c) => normalizeArabicText(c.governorate) === normGov);
+      }
+      case 'all':
+      default:
+        return contacts;
+    }
+  }, [
+    effectiveGearExportScope,
+    selectedContacts,
+    contacts,
+    effectiveGearExportBatch,
+    effectiveGearExportGov,
+  ]);
+
+  const handleGearDirectExport = useCallback(() => {
+    openAuthorizedSetting('settings.export', () => {
+      if (gearExportTargets.length === 0 || gearExporting) return;
+      void (async () => {
+        setGearExporting(true);
+        try {
+          let label = 'جهات_الاتصال';
+          if (effectiveGearExportScope === 'batch') label = `دفعة_${effectiveGearExportBatch}`;
+          else if (effectiveGearExportScope === 'governorate') label = effectiveGearExportGov;
+
+          await exportContacts(gearExportTargets, gearExportFormat, label);
+          if (account && account.active && canUseAdminFeatures) {
+            void appendAuditLog(
+              account,
+              'export',
+              `تصدير ${gearExportTargets.length} جهة اتصال بصيغة ${gearExportFormat.toUpperCase()} (${effectiveGearExportScope})`
+            );
+          }
+          showToast(
+            `تم تصدير ${gearExportTargets.length} جهة اتصال بصيغة ${gearExportFormat.toUpperCase()}`
+          );
+        } finally {
+          setGearExporting(false);
+        }
+      })();
+    });
+  }, [
+    openAuthorizedSetting,
+    gearExportTargets,
+    gearExporting,
+    effectiveGearExportScope,
+    effectiveGearExportBatch,
+    effectiveGearExportGov,
+    gearExportFormat,
+    account,
+    canUseAdminFeatures,
+    showToast,
+  ]);
+
+  const handleGearDirectEmptyTrash = useCallback(() => {
+    openAuthorizedSetting('settings.trash', () => {
+      if (!canUseSuperAdminFeatures || !account) {
+        showToast('إفراغ سلة المحذوفات مخصص للمدير الرئيسي فقط.', 'error');
+        return;
+      }
+      if (!isOnline) {
+        showToast('يرجى الاتصال بالإنترنت لإفراغ سلة المحذوفات.', 'error');
+        return;
+      }
+      if (gearEmptyingTrash) return;
+      void (async () => {
+        setGearEmptyingTrash(true);
+        try {
+          const deletedCount = await emptyEntireTrash(account);
+          setTrashCount(0);
+          if (deletedCount > 0) {
+            showToast(`تم إفراغ سلة المحذوفات وحذف ${deletedCount} سجل نهائيًا`);
+          } else {
+            showToast('سلة المحذوفات فارغة حالياً');
+          }
+        } catch (err) {
+          showToast(
+            err instanceof Error ? err.message : 'تعذر إفراغ سلة المحذوفات',
+            'error'
+          );
+        } finally {
+          setGearEmptyingTrash(false);
+        }
+      })();
+    });
+  }, [openAuthorizedSetting, canUseSuperAdminFeatures, account, isOnline, gearEmptyingTrash, showToast]);
+
+  const handleGearDirectCreateBackup = useCallback(() => {
+    openAuthorizedSetting('settings.backups', () => {
+      if (!canUseSuperAdminFeatures || !account) {
+        showToast('إنشاء النسخ الاحتياطية مخصص للمدير الرئيسي فقط.', 'error');
+        return;
+      }
+      if (!isOnline) {
+        showToast('يرجى الاتصال بالإنترنت لإنشاء نسخة احتياطية.', 'error');
+        return;
+      }
+      if (gearCreatingBackup) return;
+      void (async () => {
+        setGearCreatingBackup(true);
+        try {
+          const label = `نسخة يدوية ${new Date().toLocaleDateString('ar-YE-u-nu-latn')} ${new Date().toLocaleTimeString('ar-YE-u-nu-latn')}`;
+          const freshLocal = await getAllCachedContacts().catch(() => contacts);
+          const snapshotContacts =
+            freshLocal.length > 0 || contacts.length === 0 ? freshLocal : contacts;
+          const created = await createCloudBackup(account, snapshotContacts, label, 'manual');
+          showToast(`تم إنشاء النسخة الاحتياطية بنجاح (${created.contactCount} جهة اتصال)`);
+        } catch (err) {
+          showToast(
+            err instanceof Error ? err.message : 'فشل إنشاء النسخة الاحتياطية',
+            'error'
+          );
+        } finally {
+          setGearCreatingBackup(false);
+        }
+      })();
+    });
+  }, [
+    openAuthorizedSetting,
+    canUseSuperAdminFeatures,
+    account,
+    isOnline,
+    gearCreatingBackup,
+    contacts,
+    showToast,
+  ]);
+
   const openAuthorizedSettingsSubPage = useCallback(
     (key: PermissionKey, target: SettingsNavEntry, action: () => void) => {
       try {
@@ -2288,6 +2538,20 @@ function ContactsDirectoryApp() {
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [account, permissionsVersion, openSettingsSubPage, showToast]
+  );
+
+  const openSearchInspectionHub = useCallback(
+    (tab: SearchInspectionHubTab, permissionKey: PermissionKey) => {
+      openAuthorizedSettingsSubPage(
+        permissionKey,
+        { kind: 'search_inspection_hub', hubTab: tab },
+        () => {
+          setHubInitialTab(tab);
+          setShowSearchInspectionHub(true);
+        }
+      );
+    },
+    [openAuthorizedSettingsSubPage]
   );
 
   // If user loses permissions live while toggles/modals are active, close them cleanly
@@ -2472,10 +2736,36 @@ function ContactsDirectoryApp() {
     return ids.size;
   }, [duplicateAddressGroups]);
 
-  const pendingRequestsCount = useMemo(
-    () => changeRequests.filter((r) => r.status === 'pending').length,
-    [changeRequests]
+  const notificationAuthContext = useMemo(
+    () => ({
+      isSignedIn: Boolean(auth.currentUser),
+      uid: auth.currentUser?.uid ?? null,
+      emailVerified: Boolean(auth.currentUser?.emailVerified || emailVerifiedState),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [account?.uid, emailVerifiedState, authReady]
   );
+
+  const accountNotifications = useMemo(
+    () => filterNotificationsForAccount(account, notifications, notificationAuthContext),
+    [account, notifications, notificationAuthContext]
+  );
+
+  const gearBadgeBreakdown = useMemo(
+    () =>
+      computeGearBadgeBreakdown({
+        account,
+        changeRequests,
+        notifications: accountNotifications,
+        authContext: notificationAuthContext,
+        canReviewRequests,
+      }),
+    [account, changeRequests, accountNotifications, notificationAuthContext, canReviewRequests]
+  );
+
+  const pendingReviewRequestsCount = gearBadgeBreakdown.pendingReviewRequestsCount;
+  const unreadPersonalNotificationsCount = gearBadgeBreakdown.unreadPersonalNotificationsCount;
+  const gearBadgeCount = gearBadgeBreakdown.totalGearBadgeCount;
 
   // Sync dynamic Trash counter from Firestore for users authorized to access trash
   useEffect(() => {
@@ -2576,7 +2866,9 @@ function ContactsDirectoryApp() {
             ? { targetVersion: editingContact.version, previousContact: editingContact }
             : undefined
         );
-        setChangeRequests((prev) => [createdReq, ...prev.filter((r) => r.id !== createdReq.id)]);
+        if (canReviewRequests) {
+          setChangeRequests((prev) => [createdReq, ...prev.filter((r) => r.id !== createdReq.id)]);
+        }
         setEditingContact(null);
         setForceRequestMode(false);
         showToast(
@@ -2878,6 +3170,789 @@ function ContactsDirectoryApp() {
     }
   }, []);
 
+  const dockAuthModalInGear = Boolean(
+    showAuthModal &&
+      hasSettingsBack &&
+      activeSettingsNavEntry?.kind === 'switch_account'
+  );
+  const canRenderExportSubModal = Boolean(showExportModal);
+  const canRenderChangeRequestsSubModal = Boolean(
+    showChangeRequestsModal && isAuthenticatedActive && account && canReviewRequests
+  );
+  const canRenderImportSubModal = Boolean(
+    showImportModal && canSetting('settings.import') && canUseSuperAdminFeatures && account
+  );
+  const canRenderTrashSubModal = Boolean(
+    showTrashModal && canSetting('settings.trash') && isOnline && account
+  );
+  const canRenderAuditSubModal = Boolean(
+    showAuditModal && canSetting('settings.audit_logs') && canUseSuperAdminFeatures && account
+  );
+  const canRenderHubSubModal = Boolean(
+    showSearchInspectionHub &&
+      account &&
+      (Boolean(canSetting('settings.find_replace') && canUseSuperAdminFeatures) ||
+        Boolean(canSetting('settings.duplicate_addresses') && canUseSuperAdminFeatures) ||
+        canUseGlobalDuplicates)
+  );
+  const canRenderAccountsSubModal = Boolean(
+    showAccountsModal && canSetting('settings.accounts') && canUseSuperAdminFeatures && account
+  );
+  const canRenderBackupsSubModal = Boolean(
+    showBackupsModal && canSetting('settings.backups') && canUseSuperAdminFeatures && account
+  );
+  const canRenderAppUpdateAdminSubModal = Boolean(
+    showAppUpdateAdminModal && canSetting('settings.app_updates') && canUseSuperAdminFeatures && account
+  );
+
+  const hasConnectedGearSubPane = Boolean(
+    showAllMenuModal &&
+      hasSettingsBack &&
+      (canRenderExportSubModal ||
+        canRenderChangeRequestsSubModal ||
+        canRenderImportSubModal ||
+        canRenderTrashSubModal ||
+        canRenderAuditSubModal ||
+        canRenderHubSubModal ||
+        canRenderAccountsSubModal ||
+        canRenderBackupsSubModal ||
+        canRenderAppUpdateAdminSubModal ||
+        dockAuthModalInGear)
+  );
+
+  const connectedSubPaneSize: 'compact' | 'wide' =
+    canRenderChangeRequestsSubModal ||
+    canRenderImportSubModal ||
+    canRenderAuditSubModal ||
+    canRenderHubSubModal ||
+    canRenderAccountsSubModal ||
+    canRenderBackupsSubModal
+      ? 'wide'
+      : 'compact';
+
+  const connectedSubPaneKey = canRenderHubSubModal
+    ? 'search_inspection_hub'
+    : canRenderBackupsSubModal
+    ? 'backups'
+    : canRenderAccountsSubModal
+    ? 'accounts'
+    : canRenderTrashSubModal
+    ? 'trash'
+    : canRenderAuditSubModal
+    ? 'audit_logs'
+    : canRenderImportSubModal
+    ? 'import'
+    : canRenderChangeRequestsSubModal
+    ? 'change_requests'
+    : canRenderAppUpdateAdminSubModal
+    ? 'app_updates'
+    : canRenderExportSubModal
+    ? 'export'
+    : dockAuthModalInGear
+    ? 'switch_account'
+    : 'none';
+
+  const activeGearSettingKey: PermissionKey | null = canRenderChangeRequestsSubModal
+    ? 'settings.change_requests'
+    : canRenderTrashSubModal
+    ? 'settings.trash'
+    : canRenderAuditSubModal
+    ? 'settings.audit_logs'
+    : canRenderImportSubModal
+    ? 'settings.import'
+    : canRenderAccountsSubModal
+    ? 'settings.accounts'
+    : canRenderBackupsSubModal
+    ? 'settings.backups'
+    : canRenderAppUpdateAdminSubModal
+    ? 'settings.app_updates'
+    : canRenderExportSubModal
+    ? 'settings.export'
+    : canRenderHubSubModal
+    ? hubInitialTab === 'duplicate_addresses'
+      ? 'settings.duplicate_addresses'
+      : hubInitialTab === 'global_duplicates'
+      ? 'settings.global_duplicates'
+      : 'settings.find_replace'
+    : null;
+
+  useEffect(() => {
+    if (!showAllMenuModal || !activeSettingsNavEntry) return;
+    const raf = requestAnimationFrame(() => {
+      const container = settingsScrollRef.current;
+      const activeEl = container?.querySelector<HTMLElement>('[data-active-setting="true"]');
+      activeEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [showAllMenuModal, activeSettingsNavEntry, hubInitialTab, backupsInitialFocus]);
+
+  const renderSettingsSubModals = (dockedInGear: boolean) => {
+    const handleSubModalClose = (standaloneClose: () => void) => {
+      if (dockedInGear) {
+        closeSettingsSubPaneOnly();
+      } else {
+        standaloneClose();
+      }
+    };
+    const subOnBack = dockedInGear ? goBackInSettings : undefined;
+
+    return (
+      <>
+        {canRenderExportSubModal && (
+          <ExportModal
+            allContacts={contacts}
+            selectedContacts={selectedContacts}
+            initialSingleContact={singleExportContact}
+            initialFormat={exportInitialFormat}
+            onAfterExport={(count, format: ExportFormat, scopeLabel) => {
+              if (account && account.active && canUseAdminFeatures) {
+                void appendAuditLog(
+                  account,
+                  'export',
+                  `تصدير ${count} جهة اتصال بصيغة ${format.toUpperCase()} (${scopeLabel})`
+                );
+              }
+              showToast(`تم تصدير ${count} جهة اتصال بصيغة ${format.toUpperCase()}`);
+            }}
+            onBack={subOnBack}
+            onClose={() =>
+              handleSubModalClose(() => {
+                setShowExportModal(false);
+                setSingleExportContact(null);
+              })
+            }
+          />
+        )}
+
+        {canRenderChangeRequestsSubModal && account && (
+          <ChangeRequestsModal
+            account={account}
+            requests={changeRequests}
+            contacts={contacts}
+            dockedInGear={dockedInGear}
+            onBack={subOnBack}
+            onClose={() => handleSubModalClose(() => setShowChangeRequestsModal(false))}
+            onToast={showToast}
+            onCleared={() => setChangeRequests([])}
+          />
+        )}
+
+        {canRenderImportSubModal && account && (
+          <ImportModal
+            account={account}
+            existingContacts={contacts}
+            onImportedContacts={(saved) => {
+              if (saved.length === 0) return;
+              setContacts((prev) => {
+                const map = new Map(prev.map((c) => [c.id, c]));
+                for (const s of saved) map.set(s.id, s);
+                return Array.from(map.values());
+              });
+              showToast(`تم حفظ ${saved.length} سجل في الدليل`);
+            }}
+            onBack={subOnBack}
+            onClose={() => handleSubModalClose(() => setShowImportModal(false))}
+          />
+        )}
+
+        {canRenderTrashSubModal && account && (
+          <TrashModal
+            key={trashInitialEmptyConfirm ? 'trash-empty' : 'trash-browse'}
+            account={account}
+            activeContacts={contacts}
+            initialEmptyConfirm={trashInitialEmptyConfirm}
+            onTrashCountChange={(nextCount) => setTrashCount(nextCount)}
+            onRestoredMany={(restoredList) => {
+              if (restoredList.length === 0) return;
+              setContacts((prev) => {
+                const map = new Map(prev.map((c) => [c.id, c]));
+                for (const item of restoredList) map.set(item.id, item);
+                return Array.from(map.values());
+              });
+            }}
+            onBack={subOnBack}
+            onClose={() => handleSubModalClose(() => setShowTrashModal(false))}
+          />
+        )}
+
+        {canRenderAuditSubModal && account && (
+          <AuditLogsModal
+            account={account}
+            dockedInGear={dockedInGear}
+            onBack={subOnBack}
+            onClose={() => handleSubModalClose(() => setShowAuditModal(false))}
+          />
+        )}
+
+        {canRenderHubSubModal && account && (
+          <SearchInspectionHubModal
+            account={account}
+            contacts={contacts}
+            initialTab={hubInitialTab}
+            canAccessFindReplace={Boolean(
+              canSetting('settings.find_replace') && canUseSuperAdminFeatures
+            )}
+            canAccessDuplicateAddresses={Boolean(
+              canSetting('settings.duplicate_addresses') && canUseSuperAdminFeatures
+            )}
+            canAccessGlobalDuplicates={canUseGlobalDuplicates}
+            findReplaceUndoEntry={findReplaceUndoEntry}
+            onFindReplaceUndoEntryChange={setFindReplaceUndoEntry}
+            duplicateAddressUndoEntry={duplicateAddressUndoEntry}
+            onDuplicateAddressUndoEntryChange={setDuplicateAddressUndoEntry}
+            onContactsUpdated={(updatedContacts) => {
+              if (updatedContacts.length === 0) return;
+              setContacts((prev) => {
+                const map = new Map(prev.map((c) => [c.id, c]));
+                for (const item of updatedContacts) map.set(item.id, item);
+                return Array.from(map.values());
+              });
+            }}
+            onContactsDeleted={(removedIds) => {
+              const removedSet = new Set(removedIds);
+              setContacts((prev) => prev.filter((c) => !removedSet.has(c.id)));
+            }}
+            onOpenContact={(c) => {
+              if (dockedInGear) {
+                closeSettingsCompletely();
+              } else {
+                setShowSearchInspectionHub(false);
+              }
+              setMenuContact(c);
+            }}
+            onToast={showToast}
+            onTabChange={(nextTab) => {
+              setHubInitialTab(nextTab);
+              if (settingsCurrentRef.current?.kind === 'search_inspection_hub') {
+                const updated: SettingsNavEntry = {
+                  ...settingsCurrentRef.current,
+                  hubTab: nextTab,
+                };
+                settingsCurrentRef.current = updated;
+                setActiveSettingsNavEntry(updated);
+              }
+            }}
+            onBack={subOnBack}
+            onClose={() => handleSubModalClose(() => setShowSearchInspectionHub(false))}
+          />
+        )}
+
+        {canRenderAccountsSubModal && account && (
+          <AccountsModal
+            currentAccount={account}
+            dockedInGear={dockedInGear}
+            onBack={subOnBack}
+            onClose={() => handleSubModalClose(() => setShowAccountsModal(false))}
+          />
+        )}
+
+        {canRenderBackupsSubModal && account && (
+          <BackupsModal
+            key={backupsInitialFocus || 'backups-default'}
+            account={account}
+            currentContacts={contacts}
+            initialFocusSection={backupsInitialFocus}
+            dockedInGear={dockedInGear}
+            onBack={subOnBack}
+            onClose={() => handleSubModalClose(() => setShowBackupsModal(false))}
+          />
+        )}
+
+        {canRenderAppUpdateAdminSubModal && account && (
+          <AppUpdateAdminModal
+            account={account}
+            currentConfig={appUpdateConfig}
+            onUpdated={(nextCfg) => setAppUpdateConfig(nextCfg)}
+            onToast={showToast}
+            onBack={subOnBack}
+            onClose={() => handleSubModalClose(() => setShowAppUpdateAdminModal(false))}
+          />
+        )}
+      </>
+    );
+  };
+
+  const renderAuthGateModal = (dockedInGear: boolean) => {
+    const showBackBtn = dockedInGear || (isSwitchingAccount && hasSettingsBack);
+    const handleAuthClose = () => {
+      if (dockedInGear) {
+        closeSettingsSubPaneOnly();
+      } else if (isSwitchingAccount) {
+        closeSettingsCompletely();
+      } else {
+        setShowAuthModal(false);
+      }
+    };
+
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 overflow-hidden overscroll-none"
+        dir="rtl"
+        onClick={dockedInGear ? undefined : handleAuthClose}
+      >
+        <div
+          data-anchor-max-width="400"
+          className="w-[90vw] max-w-full h-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xl text-right flex flex-col max-h-[90dvh] overflow-hidden"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between gap-3 px-6 pt-5 pb-4 sm:px-7 border-b border-slate-200 dark:border-slate-700 shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
+              {showBackBtn && <SettingsBackButton onClick={goBackInSettings} />}
+              <h2 className="text-lg font-bold truncate">
+                {isSwitchingAccount ? 'تبديل الحساب' : 'دليل الدفعة 40 و41'}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={handleAuthClose}
+              className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+              data-tooltip="إغلاق"
+              aria-label={dockedInGear ? 'إغلاق القسم الفرعي' : 'إغلاق'}
+            >
+              <Icon name="x" />
+            </button>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-6 sm:p-7 space-y-4">
+            {authModalReason && (
+              <div className="rounded-xl border border-teal-200 dark:border-teal-900/70 bg-teal-50 dark:bg-teal-950/40 px-4 py-2.5 text-xs font-medium text-[#004D46] dark:text-teal-200">
+                {authModalReason}
+              </div>
+            )}
+
+            {authError && (
+              <div className="rounded-xl border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300">
+                {authError}
+              </div>
+            )}
+
+            {authSuccess && (
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-200">
+                {authSuccess}
+              </div>
+            )}
+
+            {showVerificationScreen && auth.currentUser && !emailVerifiedState ? (
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 space-y-2.5">
+                  <div className="flex items-center gap-2 text-sm font-bold text-amber-900">
+                    <Icon name="mail" size={20} className="h-5 w-5 text-amber-600 shrink-0" />
+                    <span>توثيق البريد الإلكتروني</span>
+                  </div>
+                  <p className="text-xs text-amber-900 leading-relaxed break-words [overflow-wrap:anywhere]">
+                    أرسلنا رابط التوثيق إلى بريدك الإلكتروني{' '}
+                    <strong dir="ltr" className="break-all">{auth.currentUser.email}</strong>. افتح الرسالة واضغط على الرابط لإكمال التوثيق.
+                  </p>
+                  <p className="text-xs text-amber-800 leading-relaxed">
+                    <strong>ملاحظة:</strong> إذا لم تجد الرسالة في البريد الوارد، يرجى التحقق من مجلد الرسائل غير المرغوب فيها (Spam / Junk).
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={sendingVerification || verifyCooldown > 0}
+                  onClick={() => void handleSendVerificationEmail()}
+                  className="w-full rounded-xl bg-[#004D46] px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60 transition-opacity"
+                >
+                  {sendingVerification
+                    ? 'جارٍ إعادة الإرسال...'
+                    : verifyCooldown > 0
+                    ? `إعادة الإرسال بعد ${verifyCooldown} ثانية`
+                    : 'إعادة الإرسال'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowVerificationScreen(false);
+                    setShowAuthModal(false);
+                  }}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+                >
+                  تصفح الدليل الآن
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="w-full rounded-xl border border-transparent px-4 py-2 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                >
+                  تسجيل الخروج
+                </button>
+              </div>
+            ) : account && !account.active ? (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-red-200 bg-red-50 p-4 space-y-2">
+                  <div className="text-sm font-bold text-red-900">
+                    هذا الحساب متوقف حالياً
+                  </div>
+                  <p className="text-xs text-red-800 leading-relaxed">
+                    مرحباً <strong>{account.displayName}</strong> (<span dir="ltr">{account.email}</span>). يمكنك تسجيل الخروج والاستمرار في التصفح المحلي.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={refreshingAccount}
+                  onClick={() => void handleRefreshApproval()}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  {refreshingAccount ? 'جارٍ التحقق...' : 'تحديث حالة الحساب'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAuthModal(false);
+                    void handleSignOut();
+                  }}
+                  className="w-full rounded-xl border border-transparent px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                >
+                  تسجيل الخروج والعودة لوضع الزائر
+                </button>
+              </div>
+            ) : auth.currentUser && !account && (loadingProfile || signingInEmail || refreshingAccount) ? (
+              <div className="rounded-xl border border-teal-200 dark:border-teal-900/70 bg-teal-50/70 dark:bg-teal-950/30 p-5 flex items-center justify-center gap-2.5 text-sm font-semibold text-[#004D46] dark:text-teal-200">
+                <Icon name="refresh-cw" size={20} className="h-4 w-4 animate-spin shrink-0" />
+                <span>جارٍ تحميل بيانات الحساب من السحابة...</span>
+              </div>
+            ) : auth.currentUser && !account ? (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-2">
+                  <div className="text-sm font-bold text-amber-900">
+                    نجحت المصادقة — تعذر تحميل بيانات الحساب من السحابة
+                  </div>
+                  <p className="text-xs text-amber-800 leading-relaxed">
+                    تم التحقق من هويتك لحساب (<span dir="ltr">{auth.currentUser.email || auth.currentUser.uid}</span>)، لكن تعذر تحميل بيانات الحساب حالياً. يمكنك إعادة المحاولة أو تسجيل الخروج.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={refreshingAccount}
+                  onClick={() => void handleRefreshApproval()}
+                  className="w-full rounded-xl bg-[#004D46] px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
+                >
+                  {refreshingAccount ? 'جارٍ إعادة التحقق...' : 'إعادة محاولة تحميل الحساب'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAuthModal(false);
+                    void handleSignOut();
+                  }}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  تسجيل الخروج والعودة لوضع الزائر
+                </button>
+              </div>
+            ) : authViewMode === 'password_only' && passwordPromptAccount ? (
+              <SavedAccountPasswordPrompt
+                savedAccount={passwordPromptAccount}
+                password={loginPassword}
+                showPassword={showLoginPassword}
+                rememberMe={rememberMe}
+                signingIn={signingInEmail}
+                onPasswordChange={setLoginPassword}
+                onToggleShowPassword={() => setShowLoginPassword((prev) => !prev)}
+                onRememberMeChange={setRememberMe}
+                onForgotPassword={() => {
+                  setForgotEmailPrefill(passwordPromptAccount.email);
+                  setForgotError('');
+                  setForgotSuccess('');
+                  setShowForgotPasswordModal(true);
+                }}
+                onSubmit={handleSavedAccountPasswordSignIn}
+                onGoogleFallback={() => void handleGoogleSignIn()}
+                onBack={() => {
+                  if (
+                    isSwitchingAccountRef.current &&
+                    settingsStackRef.current.length > 0 &&
+                    settingsStackRef.current[settingsStackRef.current.length - 1].kind === 'switch_account'
+                  ) {
+                    goBackInSettings();
+                    return;
+                  }
+                  setAuthError('');
+                  setAuthSuccess('');
+                  setLoginPassword('');
+                  setPasswordPromptAccount(null);
+                  setAuthViewMode('auto');
+                }}
+              />
+            ) : authViewMode === 'auto' && savedAccounts.length > 0 ? (
+              <SavedAccountsGrid
+                savedAccounts={savedAccounts}
+                signingInUid={signingInSavedUid}
+                onSelectAccount={(acc) => void handleSelectSavedAccount(acc)}
+                onRemoveAccount={handleRemoveSavedAccount}
+                onUseAnotherAccount={() => {
+                  setAuthError('');
+                  setAuthSuccess('');
+                  setLoginPassword('');
+                  setAuthMode('login');
+                  if (isSwitchingAccountRef.current) {
+                    openSettingsSubPage({ kind: 'switch_account', authViewMode: 'form' }, () =>
+                      setAuthViewMode('form')
+                    );
+                  } else {
+                    setAuthViewMode('form');
+                  }
+                }}
+              />
+            ) : (
+              <div className="space-y-4">
+                {savedAccounts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        isSwitchingAccountRef.current &&
+                        settingsStackRef.current.length > 0 &&
+                        settingsStackRef.current[settingsStackRef.current.length - 1].kind === 'switch_account'
+                      ) {
+                        goBackInSettings();
+                        return;
+                      }
+                      setAuthError('');
+                      setAuthSuccess('');
+                      setAuthViewMode('auto');
+                    }}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#004D46] dark:text-teal-300 hover:underline"
+                  >
+                    <Icon name="arrow-right" size={16} className="h-4 w-4" />
+                    <span>العودة إلى الحسابات المحفوظة</span>
+                  </button>
+                )}
+
+                {/* Primary prominent CTA: Google Sign-In */}
+                <button
+                  type="button"
+                  onClick={() => void handleGoogleSignIn()}
+                  className="w-full flex items-center justify-center gap-3 rounded-xl bg-[#004D46] px-5 py-3.5 text-sm sm:text-base font-bold text-white shadow-md hover:opacity-95 active:scale-[0.99] transition-all"
+                >
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-[#004D46] shrink-0">
+                    <Icon name="google" size={20} className="h-4 w-4" />
+                  </span>
+                  <span>المتابعة عبر حساب جوجل</span>
+                </button>
+
+                <div className="flex items-center gap-3 py-0.5">
+                  <div className="h-px flex-1 bg-slate-200 dark:bg-slate-700" />
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    أو باستخدام البريد الإلكتروني وكلمة المرور
+                  </span>
+                  <div className="h-px flex-1 bg-slate-200 dark:bg-slate-700" />
+                </div>
+
+                {/* Secondary Option: Email & Password */}
+                <div className="space-y-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 p-3.5">
+                  <div className="grid grid-cols-2 rounded-xl bg-slate-200/70 dark:bg-slate-900/70 p-1 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode('login');
+                        setAuthError('');
+                        setAuthSuccess('');
+                      }}
+                      className={`rounded-lg py-1.5 text-xs font-bold transition-colors ${
+                        authMode === 'login'
+                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      تسجيل الدخول
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode('register');
+                        setAuthError('');
+                        setAuthSuccess('');
+                      }}
+                      className={`rounded-lg py-1.5 text-xs font-bold transition-colors ${
+                        authMode === 'register'
+                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      إنشاء حساب جديد
+                    </button>
+                  </div>
+
+                  {authMode === 'login' ? (
+                    <form onSubmit={handleEmailSignIn} noValidate className="space-y-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                          البريد الإلكتروني
+                        </label>
+                        <div className="relative">
+                          <Icon name="mail" size={20} className="text-slate-400 dark:text-slate-500 absolute right-3 top-3" />
+                          <input
+                            type="email"
+                            autoComplete="email"
+                            dir="ltr"
+                            value={loginEmail}
+                            onChange={(e) => setLoginEmail(e.target.value)}
+                            placeholder="name@example.com"
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 pr-9 pl-3 py-2 text-sm text-left focus:border-[#004D46] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-xs font-medium text-slate-700 dark:text-slate-300">كلمة المرور</label>
+                          <button
+                            type="button"
+                            onClick={handleOpenForgotPassword}
+                            className="text-[11px] font-medium text-[#004D46] dark:text-teal-300 hover:underline"
+                          >
+                            نسيت كلمة المرور؟
+                          </button>
+                        </div>
+                        <div className="relative">
+                          <Icon name="lock" size={20} className="text-slate-400 dark:text-slate-500 absolute right-3 top-3" />
+                          <input
+                            type={showLoginPassword ? 'text' : 'password'}
+                            autoComplete="current-password"
+                            dir="ltr"
+                            value={loginPassword}
+                            onChange={(e) => setLoginPassword(e.target.value)}
+                            placeholder="••••••••"
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 pr-9 pl-10 py-2 text-sm text-left focus:border-[#004D46] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowLoginPassword((prev) => !prev)}
+                            className="absolute left-2.5 top-2 rounded-lg p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                            aria-label={showLoginPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                            title={showLoginPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                          >
+                            {showLoginPassword ? <Icon name="eye-off" size={20} className="h-4 w-4" /> : <Icon name="eye" size={20} className="h-4 w-4" />}
+                          </button>
+                        </div>
+                        <label className="mt-2 inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={rememberMe}
+                            onChange={(e) => setRememberMe(e.target.checked)}
+                            className="h-4 w-4 rounded border-slate-300 accent-[#004D46]"
+                          />
+                          <span>تذكّرني</span>
+                        </label>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={signingInEmail}
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-5 py-2.5 text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors"
+                      >
+                        {signingInEmail ? 'جارٍ تسجيل الدخول...' : 'تسجيل الدخول'}
+                      </button>
+                    </form>
+                  ) : (
+                    <form onSubmit={handleEmailRegister} noValidate className="space-y-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                          اسم المستخدم
+                        </label>
+                        <input
+                          type="text"
+                          dir="ltr"
+                          autoComplete="username"
+                          value={registerName}
+                          onChange={(e) => setRegisterName(e.target.value)}
+                          placeholder="ahmed2025"
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm text-left focus:border-[#004D46] focus:outline-none"
+                        />
+                        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                          أحرف إنجليزية وأرقام فقط دون مسافات (من 2 إلى 30 خانة).
+                        </p>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                          البريد الإلكتروني
+                        </label>
+                        <div className="relative">
+                          <Icon name="mail" size={20} className="text-slate-400 dark:text-slate-500 absolute right-3 top-3" />
+                          <input
+                            type="email"
+                            autoComplete="email"
+                            dir="ltr"
+                            value={registerEmail}
+                            onChange={(e) => setRegisterEmail(e.target.value)}
+                            placeholder="name@example.com"
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 pr-9 pl-3 py-2 text-sm text-left focus:border-[#004D46] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                          كلمة المرور (6 خانات على الأقل)
+                        </label>
+                        <div className="relative">
+                          <Icon name="lock" size={20} className="text-slate-400 dark:text-slate-500 absolute right-3 top-3" />
+                          <input
+                            type={showRegisterPassword ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            dir="ltr"
+                            value={registerPassword}
+                            onChange={(e) => setRegisterPassword(e.target.value)}
+                            placeholder="••••••••"
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 pr-9 pl-10 py-2 text-sm text-left focus:border-[#004D46] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowRegisterPassword((prev) => !prev)}
+                            className="absolute left-2.5 top-2 rounded-lg p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                            aria-label={showRegisterPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                            title={showRegisterPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                          >
+                            {showRegisterPassword ? <Icon name="eye-off" size={20} className="h-4 w-4" /> : <Icon name="eye" size={20} className="h-4 w-4" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                          تأكيد كلمة المرور
+                        </label>
+                        <div className="relative">
+                          <Icon name="lock" size={20} className="text-slate-400 dark:text-slate-500 absolute right-3 top-3" />
+                          <input
+                            type={showRegisterPassword ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            dir="ltr"
+                            value={registerConfirm}
+                            onChange={(e) => setRegisterConfirm(e.target.value)}
+                            placeholder="••••••••"
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 pr-9 pl-3 py-2 text-sm text-left focus:border-[#004D46] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={registering}
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-5 py-2.5 text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors"
+                      >
+                        {registering ? 'جارٍ إنشاء الحساب...' : 'إنشاء الحساب'}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   if (authActionParams) {
     return (
       <>
@@ -2932,7 +4007,7 @@ function ContactsDirectoryApp() {
         <div
           role={toastTone === 'error' ? 'alert' : 'status'}
           aria-live={toastTone === 'error' ? 'assertive' : 'polite'}
-          className={`fixed bottom-20 left-1/2 -translate-x-1/2 z-50 rounded-full px-5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-lg flex items-center gap-2 pointer-events-none ${
+          className={`fixed bottom-20 left-1/2 -translate-x-1/2 z-[90] rounded-full px-5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-lg flex items-center gap-2 pointer-events-none ${
             toastTone === 'error' ? 'bg-red-600' : 'bg-[#009B72]'
           }`}
         >
@@ -2965,7 +4040,7 @@ function ContactsDirectoryApp() {
               }}
               ariaLabel="عرض جميع عناصر القائمة"
               title="عرض جميع عناصر القائمة"
-              badgeCount={pendingRequestsCount}
+              badgeCount={gearBadgeCount}
             />
 
             <PWAInstallButton />
@@ -3035,7 +4110,7 @@ function ContactsDirectoryApp() {
           </div>
         )}
         {isAuthenticatedActive && account && (() => {
-          const unreadNotifs = notifications.filter((n) => !n.read);
+          const unreadNotifs = accountNotifications.filter((n) => !n.read);
           if (unreadNotifs.length === 0) return null;
           return (
             <div
@@ -3046,7 +4121,7 @@ function ContactsDirectoryApp() {
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-bold">
                   <Icon name="bell" size={18} className="text-[var(--app-accent)] shrink-0" />
-                  <span>إشعارات طلبات التعديل ({unreadNotifs.length})</span>
+                  <span>إشعاراتك الجديدة ({unreadNotifs.length})</span>
                 </div>
                 {unreadNotifs.length > 1 && (
                   <button
@@ -3059,7 +4134,7 @@ function ContactsDirectoryApp() {
                     }
                     className="text-xs font-semibold text-[var(--app-primary-strong)] hover:underline shrink-0"
                   >
-                    إخفاء الكل
+                    تعليم الكل كمقروء
                   </button>
                 )}
               </div>
@@ -3096,8 +4171,8 @@ function ContactsDirectoryApp() {
                         type="button"
                         onClick={() => void markNotificationRead(account, n.id).catch(() => {})}
                         className="rounded-lg p-1 hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
-                        aria-label="إخفاء الإشعار"
-                        data-tooltip="إخفاء الإشعار"
+                        aria-label="تعليم الإشعار كمقروء"
+                        data-tooltip="تعليم كمقروء"
                       >
                         <Icon name="x" size={16} />
                       </button>
@@ -3211,14 +4286,13 @@ function ContactsDirectoryApp() {
                 onClick={() => setShowGeoFilter((v) => !v)}
                 data-tooltip="خيارات التصفية والترتيب"
                 aria-label="خيارات التصفية والترتيب"
-                className={`inline-flex min-h-[2.5em] min-w-[2.5em] h-[2.5em] w-auto items-center gap-[0.4em] rounded-[0.75em] border px-[0.8em] text-[1em] font-medium active:scale-95 transition-all whitespace-nowrap shrink-0 ${
-                  showGeoFilter || prefs.filterGovernorate || prefs.filterDistrict
+                className={`inline-flex min-h-[2.5em] min-w-[2.5em] h-[2.5em] w-auto items-center justify-center gap-[0.4em] rounded-[0.75em] border px-[0.8em] text-[1em] font-medium active:scale-95 transition-all whitespace-nowrap shrink-0 ${
+                  showGeoFilter || prefs.filterGovernorate
                     ? 'border-[#004D46] theme-accent-soft text-[#004D46]'
                     : 'theme-surface hover:opacity-90'
                 }`}
               >
                 <Icon name="filter" className="text-[#004D46]" />
-                <span>تصفية</span>
               </button>
 
               <CardDensitySwitcher
@@ -3275,7 +4349,7 @@ function ContactsDirectoryApp() {
 
                   {showSortMenu && (
                     <div
-                      className="absolute right-0 mt-1.5 w-56 rounded-2xl border theme-surface p-2 shadow-xl z-40 space-y-1"
+                      className="absolute right-0 mt-1.5 w-56 max-w-[calc(100vw-2rem)] rounded-2xl border theme-surface p-2 shadow-xl z-40 space-y-1"
                       onMouseLeave={() => setShowSortMenu(false)}
                     >
                       {(
@@ -3328,29 +4402,7 @@ function ContactsDirectoryApp() {
                   ))}
                 </select>
 
-                {prefs.filterGovernorate && availableFilterDistricts.length > 0 && (
-                  <select
-                    value={prefs.filterDistrict}
-                    onChange={(e) =>
-                      setPrefs((p) => ({
-                        ...p,
-                        filterDistrict: e.target.value,
-                        filterSubDistrict: '',
-                      }))
-                    }
-                    className="rounded-xl border theme-surface px-3 py-1.5 text-xs font-medium focus:border-[#004D46] focus:outline-none"
-                    aria-label="تصفية حسب المديرية"
-                  >
-                    <option value="">كل المديريات</option>
-                    {availableFilterDistricts.map((d) => (
-                      <option key={d} value={d}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
-                )}
-
-                {(prefs.filterGovernorate || prefs.filterDistrict) && (
+                {prefs.filterGovernorate && (
                   <button
                     type="button"
                     onClick={() =>
@@ -3587,12 +4639,12 @@ function ContactsDirectoryApp() {
                   type="button"
                   disabled={selectedContacts.length === 0}
                   onClick={() => setPendingBulkDeleteTargets(selectedContacts)}
-                  data-tooltip="حذف المحدد"
-                  aria-label="حذف المحدد"
+                  data-tooltip={selectedContacts.length === 1 ? 'حذف' : 'حذف جماعي'}
+                  aria-label={selectedContacts.length === 1 ? 'حذف' : 'حذف جماعي'}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
                 >
                   <Icon name="trash" size={20} />
-                  <span>حذف المحدد</span>
+                  <span>{selectedContacts.length === 1 ? 'حذف' : 'حذف جماعي'}</span>
                 </button>
               ) : (
                 effectiveRole === 'user' &&
@@ -3613,12 +4665,12 @@ function ContactsDirectoryApp() {
                       setBulkDeleteReason('');
                       setPendingBulkDeleteRequestTargets(selectedContacts);
                     }}
-                    data-tooltip="طلب حذف المحدد"
-                    aria-label="طلب حذف المحدد"
+                    data-tooltip={selectedContacts.length === 1 ? 'طلب حذف' : 'طلب حذف جماعي'}
+                    aria-label={selectedContacts.length === 1 ? 'طلب حذف' : 'طلب حذف جماعي'}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
                   >
                     <Icon name="trash" size={20} />
-                    <span>طلب حذف المحدد</span>
+                    <span>{selectedContacts.length === 1 ? 'طلب حذف' : 'طلب حذف جماعي'}</span>
                   </button>
                 )
               )}
@@ -3862,12 +4914,15 @@ function ContactsDirectoryApp() {
           onClick={() => !submittingBulkDelete && setPendingBulkDeleteTargets(null)}
         >
           <div
+            data-anchor-max-width="420"
             className="w-[90vw] max-w-full h-auto rounded-2xl border theme-surface p-6 shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-red-700">
-                تأكيد نقل جهات الاتصال إلى سلة المحذوفات
+                {pendingBulkDeleteTargets.length === 1
+                  ? 'تأكيد نقل جهة الاتصال إلى سلة المحذوفات'
+                  : `تأكيد حذف جماعي لجهات الاتصال (${pendingBulkDeleteTargets.length})`}
               </h3>
               <button
                 type="button"
@@ -3882,9 +4937,17 @@ function ContactsDirectoryApp() {
               </button>
             </div>
             <p className="text-xs sm:text-sm theme-muted-text leading-relaxed">
-              هل أنت متأكد من نقل{' '}
-              <strong className="tabular-nums">{pendingBulkDeleteTargets.length}</strong> جهة اتصال
-              إلى سلة المحذوفات؟ لن يتم الحذف النهائي إلا بتأكيد مستقل من السلة.
+              {pendingBulkDeleteTargets.length === 1 ? (
+                <>
+                  هل أنت متأكد من نقل جهة الاتصال «<strong className="text-slate-900 dark:text-slate-100">{pendingBulkDeleteTargets[0].name}</strong>» إلى سلة المحذوفات؟ لن يتم الحذف النهائي إلا بتأكيد مستقل من السلة.
+                </>
+              ) : (
+                <>
+                  هل أنت متأكد من نقل{' '}
+                  <strong className="tabular-nums">{pendingBulkDeleteTargets.length}</strong> جهات اتصال (حذف جماعي)
+                  إلى سلة المحذوفات؟ لن يتم الحذف النهائي إلا بتأكيد مستقل من السلة.
+                </>
+              )}
             </p>
             <div className="max-h-36 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 p-2.5 text-xs space-y-1">
               {pendingBulkDeleteTargets.slice(0, 15).map((c) => (
@@ -3936,12 +4999,15 @@ function ContactsDirectoryApp() {
           onClick={() => !submittingBulkDelete && setPendingBulkDeleteRequestTargets(null)}
         >
           <div
+            data-anchor-max-width="420"
             className="w-[90vw] max-w-full h-auto rounded-2xl border theme-surface p-6 shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-red-700">
-                تقديم طلب حذف للمشرفين ({pendingBulkDeleteRequestTargets.length})
+                {pendingBulkDeleteRequestTargets.length === 1
+                  ? 'تقديم طلب حذف جهة الاتصال للمشرفين'
+                  : `تقديم طلب حذف جماعي للمشرفين (${pendingBulkDeleteRequestTargets.length})`}
               </h3>
               <button
                 type="button"
@@ -3956,7 +5022,9 @@ function ContactsDirectoryApp() {
               </button>
             </div>
             <p className="text-xs sm:text-sm theme-muted-text leading-relaxed">
-              لن يتم حذف أي سجل مباشرة؛ سيتم إرسال طلبات الحذف إلى قائمة مراجعة المشرفين ولن تنتقل للسلة إلا بعد الموافقة.
+              {pendingBulkDeleteRequestTargets.length === 1
+                ? `لن يتم حذف السجل مباشرة؛ سيتم إرسال طلب حذف جهة الاتصال «${pendingBulkDeleteRequestTargets[0].name}» إلى قائمة مراجعة المشرفين ولن تنتقل للسلة إلا بعد الموافقة.`
+                : 'لن يتم حذف أي سجل مباشرة؛ سيتم إرسال طلبات الحذف الجماعي إلى قائمة مراجعة المشرفين ولن تنتقل للسلة إلا بعد الموافقة.'}
             </p>
             <div className="max-h-32 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 p-2.5 text-xs space-y-1">
               {pendingBulkDeleteRequestTargets.slice(0, 15).map((c) => (
@@ -4001,10 +5069,12 @@ function ContactsDirectoryApp() {
                       const req = await submitDeleteRequest(account, target, bulkDeleteReason);
                       createdList.push(req);
                     }
-                    setChangeRequests((prev) => {
-                      const ids = new Set(createdList.map((r) => r.id));
-                      return [...createdList, ...prev.filter((r) => !ids.has(r.id))];
-                    });
+                    if (canReviewRequests) {
+                      setChangeRequests((prev) => {
+                        const ids = new Set(createdList.map((r) => r.id));
+                        return [...createdList, ...prev.filter((r) => !ids.has(r.id))];
+                      });
+                    }
                     clearSelection();
                     setPendingBulkDeleteRequestTargets(null);
                     setBulkDeleteReason('');
@@ -4072,10 +5142,12 @@ function ContactsDirectoryApp() {
                     return;
                   }
                   const createdReq = await submitDeleteRequest(account, c, reason);
-                  setChangeRequests((prev) => [
-                    createdReq,
-                    ...prev.filter((r) => r.id !== createdReq.id),
-                  ]);
+                  if (canReviewRequests) {
+                    setChangeRequests((prev) => [
+                      createdReq,
+                      ...prev.filter((r) => r.id !== createdReq.id),
+                    ]);
+                  }
                   showToast('تم إرسال طلب الحذف لمراجعة المشرفين');
                 }
               : undefined
@@ -4118,182 +5190,7 @@ function ContactsDirectoryApp() {
         />
       )}
 
-      {showExportModal && (
-        <ExportModal
-          allContacts={contacts}
-          filteredContacts={filteredContacts}
-          selectedContacts={selectedContacts}
-          initialSingleContact={singleExportContact}
-          onAfterExport={(count, format: ExportFormat, scopeLabel) => {
-            if (account && account.active && canUseAdminFeatures) {
-              void appendAuditLog(
-                account,
-                'export',
-                `تصدير ${count} جهة اتصال بصيغة ${format.toUpperCase()} (${scopeLabel})`
-              );
-            }
-            showToast(`تم تصدير ${count} جهة اتصال بصيغة ${format.toUpperCase()}`);
-          }}
-          onBack={hasSettingsBack ? goBackInSettings : undefined}
-          onClose={() => {
-            if (hasSettingsBack) {
-              closeSettingsCompletely();
-            } else {
-              setShowExportModal(false);
-              setSingleExportContact(null);
-            }
-          }}
-        />
-      )}
-
-      {showChangeRequestsModal && isAuthenticatedActive && account && canReviewRequests && (
-        <ChangeRequestsModal
-          account={account}
-          requests={changeRequests}
-          contacts={contacts}
-          onBack={hasSettingsBack ? goBackInSettings : undefined}
-          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowChangeRequestsModal(false))}
-          onToast={showToast}
-          onCleared={() => setChangeRequests([])}
-        />
-      )}
-
-      {showImportModal && canSetting('settings.import') && canUseSuperAdminFeatures && account && (
-        <ImportModal
-          account={account}
-          existingContacts={contacts}
-          onImportedContacts={(saved) => {
-            if (saved.length === 0) return;
-            setContacts((prev) => {
-              const map = new Map(prev.map((c) => [c.id, c]));
-              for (const s of saved) map.set(s.id, s);
-              return Array.from(map.values());
-            });
-            showToast(`تم حفظ ${saved.length} سجل في الدليل`);
-          }}
-          onBack={hasSettingsBack ? goBackInSettings : undefined}
-          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowImportModal(false))}
-        />
-      )}
-
-      {showTrashModal && canSetting('settings.trash') && isOnline && account && (
-        <TrashModal
-          account={account}
-          activeContacts={contacts}
-          onTrashCountChange={(nextCount) => setTrashCount(nextCount)}
-          onRestoredMany={(restoredList) => {
-            if (restoredList.length === 0) return;
-            setContacts((prev) => {
-              const map = new Map(prev.map((c) => [c.id, c]));
-              for (const item of restoredList) map.set(item.id, item);
-              return Array.from(map.values());
-            });
-          }}
-          onBack={hasSettingsBack ? goBackInSettings : undefined}
-          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowTrashModal(false))}
-        />
-      )}
-
-      {showAuditModal && canSetting('settings.audit_logs') && canUseSuperAdminFeatures && account && (
-        <AuditLogsModal
-          account={account}
-          onBack={hasSettingsBack ? goBackInSettings : undefined}
-          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowAuditModal(false))}
-        />
-      )}
-
-      {showDuplicateAddressesModal && canSetting('settings.duplicate_addresses') && canUseSuperAdminFeatures && account && (
-        <DuplicateAddressesModal
-          account={account}
-          contacts={contacts}
-          undoEntry={duplicateAddressUndoEntry}
-          onUndoEntryChange={setDuplicateAddressUndoEntry}
-          onContactsUpdated={(updatedContacts) => {
-            if (updatedContacts.length === 0) return;
-            setContacts((prev) => {
-              const map = new Map(prev.map((c) => [c.id, c]));
-              for (const item of updatedContacts) map.set(item.id, item);
-              return Array.from(map.values());
-            });
-          }}
-          onToast={showToast}
-          onBack={hasSettingsBack ? goBackInSettings : undefined}
-          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowDuplicateAddressesModal(false))}
-        />
-      )}
-
-      {showGlobalDuplicatesModal && canUseGlobalDuplicates && account && (
-        <GlobalDuplicatesModal
-          account={account}
-          contacts={contacts}
-          onOpenContact={(c) => {
-            setShowGlobalDuplicatesModal(false);
-            setMenuContact(c);
-          }}
-          onContactsDeleted={(removedIds) => {
-            const removedSet = new Set(removedIds);
-            setContacts((prev) => prev.filter((c) => !removedSet.has(c.id)));
-          }}
-          onToast={showToast}
-          onBack={hasSettingsBack ? goBackInSettings : undefined}
-          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowGlobalDuplicatesModal(false))}
-        />
-      )}
-
-      {showFindReplaceModal && canSetting('settings.find_replace') && canUseSuperAdminFeatures && account && (
-        <FindReplaceModal
-          account={account}
-          contacts={contacts}
-          undoEntry={findReplaceUndoEntry}
-          onUndoEntryChange={setFindReplaceUndoEntry}
-          onContactsUpdated={(updatedContacts) => {
-            if (updatedContacts.length === 0) return;
-            setContacts((prev) => {
-              const map = new Map(prev.map((c) => [c.id, c]));
-              for (const item of updatedContacts) map.set(item.id, item);
-              return Array.from(map.values());
-            });
-          }}
-          onOpenContact={(c) => {
-            setShowFindReplaceModal(false);
-            setMenuContact(c);
-          }}
-          onToast={showToast}
-          onBack={hasSettingsBack ? goBackInSettings : undefined}
-          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowFindReplaceModal(false))}
-        />
-      )}
-
-      {showAccountsModal && canSetting('settings.accounts') && canUseSuperAdminFeatures && account && (
-        <AccountsModal
-          currentAccount={account}
-          onBack={hasSettingsBack ? goBackInSettings : undefined}
-          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowAccountsModal(false))}
-        />
-      )}
-
-      {showBackupsModal && canSetting('settings.backups') && canUseSuperAdminFeatures && account && (
-        <BackupsModal
-          account={account}
-          currentContacts={contacts}
-          onBack={hasSettingsBack ? goBackInSettings : undefined}
-          onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowBackupsModal(false))}
-        />
-      )}
-
-      {showAppUpdateAdminModal &&
-        canSetting('settings.app_updates') &&
-        canUseSuperAdminFeatures &&
-        account && (
-          <AppUpdateAdminModal
-            account={account}
-            currentConfig={appUpdateConfig}
-            onUpdated={(nextCfg) => setAppUpdateConfig(nextCfg)}
-            onToast={showToast}
-            onBack={hasSettingsBack ? goBackInSettings : undefined}
-            onClose={() => (hasSettingsBack ? closeSettingsCompletely() : setShowAppUpdateAdminModal(false))}
-          />
-        )}
+      {!hasConnectedGearSubPane && renderSettingsSubModals(false)}
 
       {showAppUpdateNoticeModal && appUpdateConfig && appUpdateEval.hasUpdate && (
         <AppUpdateNoticeModal
@@ -4319,6 +5216,7 @@ function ContactsDirectoryApp() {
           onClick={() => setShowDisplaySizeModal(false)}
         >
           <div
+            data-anchor-max-width="540"
             className="w-[90vw] max-w-full h-auto rounded-2xl border theme-surface shadow-xl flex flex-col max-h-[90dvh]"
             onClick={(e) => e.stopPropagation()}
           >
@@ -4820,18 +5718,31 @@ function ContactsDirectoryApp() {
         </div>
       )}
 
-      {/* All Menu Items Overview Popup Modal (opened via Gear Button) */}
+      {/* All Menu Items Side Drawer (Left edge, RTL content, auto height) */}
       {showAllMenuModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
-          dir="rtl"
-          onClick={closeSettingsCompletely}
+          className={`settings-drawer-backdrop fixed inset-0 z-50 flex items-start justify-start bg-slate-900/45 overflow-hidden overscroll-none pt-[calc(0.75rem+env(safe-area-inset-top))] pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pt-[calc(1rem+env(safe-area-inset-top))] sm:pb-[calc(1rem+env(safe-area-inset-bottom))]${
+            isClosingSettingsDrawer ? ' is-closing' : ''
+          }`}
+          dir="ltr"
+          onClick={requestCloseSettingsDrawer}
         >
           <div
-            className="settings-modal-panel w-[90vw] max-w-full h-auto rounded-2xl border theme-surface shadow-2xl flex flex-col max-h-[90dvh]"
+            dir="ltr"
+            data-has-subpane={hasConnectedGearSubPane ? 'true' : 'false'}
+            className={`settings-connected-shell flex flex-col md:flex-row items-stretch min-h-0 border-y border-r rounded-r-2xl theme-surface shadow-2xl overflow-hidden${
+              isClosingSettingsDrawer ? ' is-closing' : ''
+            }`}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b theme-border px-6 py-4 gap-3">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="جميع عناصر القائمة"
+              dir="rtl"
+              className="settings-drawer-panel flex flex-col min-h-0 overflow-hidden"
+            >
+            <div className="flex items-center justify-between border-b theme-border px-4 py-3 gap-2 shrink-0">
               <div className="min-w-0">
                 <h2 className="simplified-arabic-title text-lg font-bold">جميع عناصر القائمة</h2>
                 <div className="text-xs theme-muted-text mt-0.5">
@@ -4853,7 +5764,7 @@ function ContactsDirectoryApp() {
               </div>
               <button
                 type="button"
-                onClick={closeSettingsCompletely}
+                onClick={requestCloseSettingsDrawer}
                 className="settings-close-btn min-h-[48px] min-w-[48px] inline-flex items-center justify-center rounded-xl theme-elevated hover:opacity-80 shrink-0"
                 data-tooltip="إغلاق"
                 aria-label="إغلاق"
@@ -4890,7 +5801,10 @@ function ContactsDirectoryApp() {
               const metaMap: Partial<Record<PermissionKey, SettingMeta>> = {
                 'settings.change_requests': {
                   icon: <Icon name="clipboard-list" size={20} className="h-4 w-4 text-[var(--app-accent)] shrink-0" />,
-                  badge: pendingRequestsCount > 0 ? String(pendingRequestsCount) : undefined,
+                  badge:
+                    canReviewRequests && pendingReviewRequestsCount > 0
+                      ? String(pendingReviewRequestsCount)
+                      : undefined,
                   available: Boolean(canReviewRequests),
                   onSelect: () => {
                     openAuthorizedSettingsSubPage(
@@ -4909,9 +5823,12 @@ function ContactsDirectoryApp() {
                 'settings.export': {
                   icon: <Icon name="download" size={20} className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0" />,
                   onSelect: () => {
-                    openAuthorizedSettingsSubPage('settings.export', { kind: 'export' }, () => {
-                      setSingleExportContact(null);
-                      setShowExportModal(true);
+                    openAuthorizedSetting('settings.export', () => {
+                      setSettingsSearchQuery('');
+                      setExpandedSettingsItems((prev) => ({
+                        ...prev,
+                        'settings.export': true,
+                      }));
                     });
                   },
                 },
@@ -4950,22 +5867,14 @@ function ContactsDirectoryApp() {
                   icon: <Icon name="sparkles" size={20} className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0" />,
                   available: Boolean(isOnline && account),
                   onSelect: () => {
-                    openAuthorizedSettingsSubPage(
-                      'settings.duplicate_addresses',
-                      { kind: 'duplicate_addresses' },
-                      () => setShowDuplicateAddressesModal(true)
-                    );
+                    openSearchInspectionHub('duplicate_addresses', 'settings.duplicate_addresses');
                   },
                 },
                 'settings.find_replace': {
                   icon: <Icon name="replace" size={20} className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0" />,
                   available: Boolean(isOnline && account),
                   onSelect: () => {
-                    openAuthorizedSettingsSubPage(
-                      'settings.find_replace',
-                      { kind: 'find_replace' },
-                      () => setShowFindReplaceModal(true)
-                    );
+                    openSearchInspectionHub('find_replace', 'settings.find_replace');
                   },
                 },
                 'settings.cloud_web': {
@@ -4990,13 +5899,7 @@ function ContactsDirectoryApp() {
                   badge: appUpdateEval.hasUpdate && appUpdateConfig
                     ? `جديد v${appUpdateConfig.versionName}`
                     : undefined,
-                  trailingNode: (
-                    <span dir="ltr" className="text-xs theme-muted-text font-mono shrink-0">
-                      v{APP_VERSION}
-                    </span>
-                  ),
                   onSelect: () => {
-                    closeSettings();
                     openAuthorizedSetting('settings.check_updates', () => {
                       void handleCheckForAppUpdates();
                     });
@@ -5046,7 +5949,6 @@ function ContactsDirectoryApp() {
                   ),
                   available: Boolean(canUseAdminFeatures),
                   onSelect: () => {
-                    closeSettings();
                     openAuthorizedSetting('settings.manual_sync', () => void handleManualSync());
                   },
                 },
@@ -5086,8 +5988,11 @@ function ContactsDirectoryApp() {
                 }))
                 .filter((sec) => sec.items.length > 0);
 
-              // Search strictly via PermissionService (role-checked inside service)
-              const matchedSettings = isSearching
+              // Search via PermissionService + match section titles over already-permitted visibleDefs
+              const normalizedSettingsQuery = isSearching
+                ? normalizeAddressPartForDedup(trimmedSearch)
+                : '';
+              const matchedByService = isSearching
                 ? PermissionService.searchSettings(account, settingsSearchQuery).filter((def) => {
                     if (isRegularOrGuestInSettings && def.key === 'settings.change_requests') {
                       return false;
@@ -5096,6 +6001,20 @@ function ContactsDirectoryApp() {
                     return Boolean(meta && meta.available !== false);
                   })
                 : [];
+              const matchedBySection = isSearching && normalizedSettingsQuery
+                ? visibleDefs.filter((def) => {
+                    const secTitle = normalizeAddressPartForDedup(
+                      PERMISSION_SECTION_TITLES[def.section]
+                    );
+                    return secTitle.includes(normalizedSettingsQuery);
+                  })
+                : [];
+              const matchedSettingsKeys = new Set<string>();
+              const matchedSettings = [...matchedByService, ...matchedBySection].filter((def) => {
+                if (matchedSettingsKeys.has(def.key)) return false;
+                matchedSettingsKeys.add(def.key);
+                return true;
+              });
 
               const canOpenFindReplace = Boolean(
                 canSetting('settings.find_replace') && canUseSuperAdminFeatures
@@ -5127,6 +6046,57 @@ function ContactsDirectoryApp() {
                 canUseInlineReplace ||
                 canUseDuplicateGroups ||
                 canUseGlobalDuplicates;
+
+              const renderCloudWebBar = (defKey: string, title: string, webLinkUrl: string) => {
+                const handleCopyLink = async () => {
+                  const copied = await copyTextToClipboard(webLinkUrl);
+                  if (copied) {
+                    setCopiedWebLink(true);
+                    showToast('تم نسخ رابط نسخة الويب');
+                    window.setTimeout(() => setCopiedWebLink(false), 2000);
+                  } else {
+                    showToast('تعذر نسخ الرابط');
+                  }
+                };
+
+                return (
+                  <div
+                    key={defKey}
+                    className="w-full min-h-[48px] rounded-xl border border-[var(--app-primary-strong)]/40 theme-accent-soft flex items-center justify-between gap-2 px-1.5 py-1 shadow-2xs transition-colors hover:border-[var(--app-primary-strong)]"
+                  >
+                    <a
+                      href={webLinkUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={title}
+                      className="min-h-[44px] flex-1 min-w-0 flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-right font-bold text-[var(--app-text)] hover:opacity-90 transition-opacity"
+                    >
+                      <Icon
+                        name="external-link"
+                        size={20}
+                        className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0"
+                      />
+                      <span className="min-w-0 whitespace-normal sm:whitespace-nowrap">
+                        {title}
+                      </span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyLink()}
+                      title="نسخ الرابط"
+                      data-tooltip="نسخ الرابط"
+                      aria-label="نسخ الرابط"
+                      className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border theme-border theme-surface hover:opacity-90 shrink-0 transition-opacity"
+                    >
+                      {copiedWebLink ? (
+                        <Icon name="check" size={20} className="h-4 w-4 text-[var(--app-primary-strong)]" />
+                      ) : (
+                        <Icon name="copy" size={20} className="h-4 w-4 text-[var(--app-primary-strong)]" />
+                      )}
+                    </button>
+                  </div>
+                );
+              };
 
               return (
                 <>
@@ -5236,11 +6206,7 @@ function ContactsDirectoryApp() {
                             <button
                               type="button"
                               onClick={() => {
-                                openAuthorizedSettingsSubPage(
-                                  'settings.find_replace',
-                                  { kind: 'find_replace' },
-                                  () => setShowFindReplaceModal(true)
-                                );
+                                openSearchInspectionHub('find_replace', 'settings.find_replace');
                               }}
                               className="text-xs font-semibold text-[var(--app-primary-strong)] hover:underline"
                             >
@@ -5283,75 +6249,97 @@ function ContactsDirectoryApp() {
                     </div>
                   )}
 
-                  {showGearToolsBar && (
-                    <div className="px-5 py-2.5 border-b theme-border shrink-0">
-                      <div className="flex items-stretch gap-2">
-                        {canOpenFindReplace && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              openAuthorizedSettingsSubPage(
-                                'settings.find_replace',
-                                { kind: 'find_replace' },
-                                () => setShowFindReplaceModal(true)
-                              );
-                            }}
-                            aria-label="بحث واستبدال"
-                            data-tooltip="بحث واستبدال"
-                            className="flex-1 basis-0 min-w-0 inline-flex flex-col sm:flex-row min-h-[52px] sm:min-h-[48px] items-center justify-center gap-1 sm:gap-1.5 rounded-xl border theme-border theme-elevated px-2 sm:px-3 py-2 text-[11px] sm:text-xs font-semibold text-center leading-tight text-[var(--app-text)] transition-colors hover:opacity-90"
-                          >
-                            <Icon name="replace" size={20} className="h-4 w-4 shrink-0 text-[var(--app-primary-strong)]" />
-                            <span>بحث واستبدال</span>
-                          </button>
-                        )}
-
-                        {canOpenDuplicateAddresses && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              openAuthorizedSettingsSubPage(
-                                'settings.duplicate_addresses',
-                                { kind: 'duplicate_addresses' },
-                                () => setShowDuplicateAddressesModal(true)
-                              );
-                            }}
-                            aria-label="بحث العناوين المتكررة"
-                            data-tooltip="بحث العناوين المتكررة"
-                            className="flex-1 basis-0 min-w-0 inline-flex flex-col sm:flex-row min-h-[52px] sm:min-h-[48px] items-center justify-center gap-1 sm:gap-1.5 rounded-xl border theme-border theme-elevated px-2 sm:px-3 py-2 text-[11px] sm:text-xs font-semibold text-center leading-tight text-[var(--app-text)] transition-colors hover:opacity-90"
-                          >
-                            <Icon name="sparkles" size={20} className="h-4 w-4 shrink-0 text-[var(--app-primary-strong)]" />
-                            <span>بحث العناوين المتكررة</span>
-                            {duplicateContactsBadgeCount > 0 && (
-                              <span className="hidden sm:inline-flex items-center justify-center rounded-full theme-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-[var(--app-primary-strong)] tabular-nums shrink-0">
-                                {duplicateContactsBadgeCount}
-                              </span>
+                  <div ref={settingsScrollRef} className="flex-1 min-h-0 px-4 py-4 overflow-y-auto overscroll-contain space-y-4 text-sm">
+                    {isAuthenticatedActive &&
+                      account &&
+                      !isSearching &&
+                      !showDuplicateGroupsOnly &&
+                      accountNotifications.length > 0 && (
+                        <section
+                          aria-label="إشعاراتك"
+                          className="rounded-xl border theme-border theme-surface p-3.5 space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Icon
+                                name="bell"
+                                size={18}
+                                className="text-[var(--app-accent)] shrink-0"
+                              />
+                              <span className="text-xs font-bold truncate">إشعاراتك</span>
+                              {unreadPersonalNotificationsCount > 0 && (
+                                <span className="rounded-full bg-[#009B72] px-2 py-0.5 text-[10px] font-bold text-white tabular-nums shrink-0">
+                                  {unreadPersonalNotificationsCount} غير مقروء
+                                </span>
+                              )}
+                            </div>
+                            {unreadPersonalNotificationsCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void markAllNotificationsRead(
+                                    account,
+                                    accountNotifications.filter((n) => !n.read).map((n) => n.id)
+                                  ).catch(() => {})
+                                }
+                                className="text-[11px] font-semibold text-[var(--app-primary-strong)] hover:underline shrink-0"
+                              >
+                                تعليم الكل كمقروء
+                              </button>
                             )}
-                          </button>
-                        )}
-
-                        {canUseGlobalDuplicates && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              openAuthorizedSettingsSubPage(
-                                'settings.global_duplicates',
-                                { kind: 'global_duplicates' },
-                                () => setShowGlobalDuplicatesModal(true)
+                          </div>
+                          <div className="space-y-1.5 max-h-56 overflow-y-auto overscroll-contain">
+                            {accountNotifications.map((n) => {
+                              const typeLabel =
+                                n.requestType === 'create'
+                                  ? 'إضافة'
+                                  : n.requestType === 'delete'
+                                  ? 'حذف'
+                                  : 'تعديل';
+                              const isApproved = n.decision === 'approved';
+                              return (
+                                <div
+                                  key={n.id}
+                                  className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                                    n.read
+                                      ? 'theme-border theme-elevated opacity-75'
+                                      : isApproved
+                                      ? 'border-emerald-300 bg-emerald-50/70 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-100'
+                                      : 'border-red-300 bg-red-50/70 text-red-950 dark:border-red-800 dark:bg-red-950/30 dark:text-red-100'
+                                  }`}
+                                >
+                                  <div className="min-w-0 flex-1 space-y-0.5 leading-relaxed">
+                                    <div className="font-bold">
+                                      {isApproved
+                                        ? `تم اعتماد طلب ${typeLabel}: ${n.targetName}`
+                                        : `تم رفض طلب ${typeLabel}: ${n.targetName}`}
+                                    </div>
+                                    <div className="opacity-85">
+                                      المراجع: {n.reviewedByName}
+                                      {n.reviewNote ? ` · ملاحظة: ${n.reviewNote}` : ''}
+                                    </div>
+                                  </div>
+                                  {n.read ? (
+                                    <span className="text-[10px] font-semibold theme-muted-text shrink-0 pt-0.5">
+                                      مقروء
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void markNotificationRead(account, n.id).catch(() => {})
+                                      }
+                                      className="rounded-lg border theme-border bg-white/80 dark:bg-slate-900/60 px-2 py-1 text-[10px] font-bold hover:opacity-90 shrink-0"
+                                    >
+                                      تعليم كمقروء
+                                    </button>
+                                  )}
+                                </div>
                               );
-                            }}
-                            aria-label="بحث التكرار الشامل"
-                            data-tooltip="بحث التكرار الشامل"
-                            className="flex-1 basis-0 min-w-0 inline-flex flex-col sm:flex-row min-h-[52px] sm:min-h-[48px] items-center justify-center gap-1 sm:gap-1.5 rounded-xl border theme-border theme-elevated px-2 sm:px-3 py-2 text-[11px] sm:text-xs font-semibold text-center leading-tight text-[var(--app-text)] transition-colors hover:opacity-90"
-                          >
-                            <Icon name="layers" size={20} className="h-4 w-4 shrink-0 text-[var(--app-primary-strong)]" />
-                            <span>بحث التكرار الشامل</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  <div ref={settingsScrollRef} className="p-5 overflow-y-auto space-y-5 text-sm">
+                            })}
+                          </div>
+                        </section>
+                      )}
                     {showDuplicateGroupsOnly && canUseDuplicateGroups ? (
                       filteredDuplicateGroups.length === 0 ? (
                         <div className="py-10 text-center space-y-3">
@@ -5398,10 +6386,9 @@ function ContactsDirectoryApp() {
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        openAuthorizedSettingsSubPage(
-                                          'settings.duplicate_addresses',
-                                          { kind: 'duplicate_addresses' },
-                                          () => setShowDuplicateAddressesModal(true)
+                                        openSearchInspectionHub(
+                                          'duplicate_addresses',
+                                          'settings.duplicate_addresses'
                                         );
                                       }}
                                       className="min-h-[48px] rounded-xl border theme-border theme-surface px-3 text-xs font-semibold text-[var(--app-primary-strong)] hover:opacity-90"
@@ -5422,7 +6409,7 @@ function ContactsDirectoryApp() {
                                     key={`${group.key}-${contact.id}`}
                                     type="button"
                                     onClick={() => {
-                                      closeSettings();
+                                      closeSettingsCompletely();
                                       setMenuContact(contact);
                                     }}
                                     className="w-full min-h-[48px] px-4 py-2.5 text-right hover:opacity-90 flex items-center justify-between gap-3"
@@ -5476,9 +6463,9 @@ function ContactsDirectoryApp() {
                                 <span className="flex items-center gap-3 min-w-0">
                                   {meta.icon}
                                   <span className="min-w-0">
-                                    <span className="block font-semibold truncate">{def.title}</span>
-                                    <span className="block text-xs theme-muted-text truncate">
-                                      {meta.href || def.description}
+                                    <span className="block font-semibold whitespace-normal">{def.title}</span>
+                                    <span className="block text-xs theme-muted-text whitespace-normal">
+                                      {def.description}
                                     </span>
                                   </span>
                                 </span>
@@ -5489,24 +6476,14 @@ function ContactsDirectoryApp() {
                             );
 
                             if (meta.href) {
-                              return (
-                                <a
-                                  key={def.key}
-                                  href={meta.href}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  onClick={closeSettings}
-                                  className={itemClass}
-                                >
-                                  {itemInner}
-                                </a>
-                              );
+                              return renderCloudWebBar(def.key, def.title, meta.href);
                             }
 
                             return (
                               <button
                                 key={def.key}
                                 type="button"
+                                data-active-setting={activeGearSettingKey === def.key ? 'true' : undefined}
                                 onClick={meta.onSelect}
                                 className={itemClass}
                               >
@@ -5528,102 +6505,549 @@ function ContactsDirectoryApp() {
                           key={section.id}
                           className={`space-y-2 ${idx > 0 ? 'pt-3 border-t theme-border' : ''}`}
                         >
-                          <div className="text-xs font-bold theme-muted-text">{section.title}</div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div className="text-xs font-bold theme-muted-text px-1">
+                            {section.title}
+                          </div>
+                          <div className="grid grid-cols-1 gap-2">
                             {section.items.map((def) => {
                               const meta = metaMap[def.key]!;
-                              const className = `settings-option min-h-[48px] rounded-xl border theme-border px-3.5 py-2.5 text-right font-medium hover:opacity-90 flex items-center justify-between gap-2 ${
-                                meta.fullWidth ? 'sm:col-span-2' : ''
-                              } ${
-                                def.key === 'settings.cloud_web'
-                                  ? 'theme-accent-soft font-semibold'
-                                  : 'theme-surface'
-                              }`;
+                              const hasSubmenu =
+                                def.key === 'settings.export' ||
+                                def.key === 'settings.check_updates' ||
+                                def.key === 'settings.trash' ||
+                                def.key === 'settings.backups';
+                              const isItemOpen = hasSubmenu && Boolean(expandedSettingsItems[def.key]);
 
                               if (meta.href) {
-                                const webLinkUrl = meta.href;
-                                const handleCopyLink = async () => {
-                                  const copied = await copyTextToClipboard(webLinkUrl);
-                                  if (copied) {
-                                    setCopiedWebLink(true);
-                                    showToast('تم نسخ رابط نسخة الويب');
-                                    window.setTimeout(() => setCopiedWebLink(false), 2000);
-                                  } else {
-                                    showToast('تعذر نسخ الرابط');
-                                  }
-                                };
+                                return renderCloudWebBar(def.key, def.title, meta.href);
+                              }
 
+                              if (!hasSubmenu) {
                                 return (
-                                  <div
+                                  <button
                                     key={def.key}
-                                    className={`flex items-center gap-2 rounded-xl border theme-border theme-accent-soft px-3 py-2 ${
-                                      meta.fullWidth ? 'sm:col-span-2' : ''
-                                    }`}
+                                    type="button"
+                                    data-active-setting={
+                                      activeGearSettingKey === def.key ? 'true' : undefined
+                                    }
+                                    disabled={def.key === 'settings.manual_sync' && syncingNow}
+                                    onClick={meta.onSelect}
+                                    className="settings-option w-full min-h-[48px] rounded-xl border theme-border theme-surface px-3.5 py-2.5 text-right font-medium hover:opacity-90 flex items-center justify-between gap-2.5 disabled:opacity-60"
                                   >
-                                    <a
-                                      href={webLinkUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      onClick={closeSettings}
-                                      className="settings-option min-h-[48px] flex-1 min-w-0 flex items-center gap-2.5 text-right font-semibold hover:opacity-90"
-                                    >
+                                    <span className="flex items-center gap-2.5 min-w-0">
                                       {meta.icon}
-                                      <span className="min-w-0 flex-1">
-                                        <span className="block truncate">{def.title}</span>
-                                        <span
-                                          dir="ltr"
-                                          className="block text-[11px] font-normal theme-muted-text text-right truncate"
-                                        >
-                                          {webLinkUrl}
-                                        </span>
+                                      <span className="min-w-0 whitespace-normal sm:whitespace-nowrap">
+                                        {def.title}
                                       </span>
-                                    </a>
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleCopyLink()}
-                                      title="نسخ الرابط"
-                                      data-tooltip="نسخ الرابط"
-                                      aria-label="نسخ الرابط"
-                                      className="min-h-[48px] min-w-[48px] inline-flex items-center justify-center rounded-xl border theme-border theme-surface hover:opacity-90 shrink-0 transition-opacity"
-                                    >
-                                      {copiedWebLink ? (
-                                        <Icon name="check" size={20} className="h-4 w-4 text-[var(--app-primary-strong)]" />
-                                      ) : (
-                                        <Icon name="copy" size={20} className="h-4 w-4 text-[var(--app-primary-strong)]" />
+                                    </span>
+                                    <span className="flex items-center gap-2 shrink-0">
+                                      {meta.badge !== undefined && (
+                                        <span className="rounded-full theme-accent-soft px-2 py-0.5 text-[11px] font-bold tabular-nums shrink-0">
+                                          {meta.badge}
+                                        </span>
                                       )}
-                                    </button>
-                                  </div>
+                                      {meta.trailingText && (
+                                        <span className="text-xs theme-muted-text font-mono shrink-0">
+                                          {meta.trailingText}
+                                        </span>
+                                      )}
+                                    </span>
+                                  </button>
                                 );
                               }
 
                               return (
-                                <button
+                                <div
                                   key={def.key}
-                                  type="button"
-                                  disabled={def.key === 'settings.manual_sync' && syncingNow}
-                                  onClick={meta.onSelect}
-                                  className={`${className} disabled:opacity-60`}
+                                  className="rounded-xl border theme-border theme-surface overflow-hidden"
                                 >
-                                  <span className="flex items-center gap-2.5 min-w-0">
-                                    {meta.icon}
-                                    <span className="min-w-0">
-                                      <span className="block truncate">{def.title}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleSettingsItem(def.key)}
+                                    aria-expanded={isItemOpen}
+                                    aria-controls={`settings-item-${def.key}`}
+                                    data-active-setting={
+                                      activeGearSettingKey === def.key ? 'true' : undefined
+                                    }
+                                    className="settings-option w-full min-h-[48px] px-3.5 py-2.5 text-right font-medium hover:opacity-90 flex items-center justify-between gap-2.5"
+                                  >
+                                    <span className="flex items-center gap-2.5 min-w-0">
+                                      {meta.icon}
+                                      <span className="min-w-0 whitespace-normal sm:whitespace-nowrap">
+                                        {def.title}
+                                      </span>
                                     </span>
-                                  </span>
-                                  {meta.badge !== undefined && (
-                                    <span className="rounded-full theme-accent-soft px-2 py-0.5 text-[11px] font-bold tabular-nums shrink-0">
-                                      {meta.badge}
+                                    <span className="flex items-center gap-2 shrink-0">
+                                      {meta.badge !== undefined && (
+                                        <span className="rounded-full theme-accent-soft px-2 py-0.5 text-[11px] font-bold tabular-nums shrink-0">
+                                          {meta.badge}
+                                        </span>
+                                      )}
+                                      {meta.trailingText && (
+                                        <span className="text-xs theme-muted-text font-mono shrink-0">
+                                          {meta.trailingText}
+                                        </span>
+                                      )}
+                                      <Icon
+                                        name="chevron-down"
+                                        size={20}
+                                        className={`h-5 w-5 text-[var(--app-primary-strong)] transition-transform duration-200 ease-out shrink-0 ${
+                                          isItemOpen ? 'rotate-0' : 'rotate-90'
+                                        }`}
+                                      />
                                     </span>
-                                  )}
-                                  {meta.trailingNode}
-                                  {meta.trailingText && (
-                                    <span className="text-xs theme-muted-text font-mono shrink-0">
-                                      {meta.trailingText}
-                                    </span>
-                                  )}
-                                </button>
+                                  </button>
+
+                                  <div
+                                    id={`settings-item-${def.key}`}
+                                    className="settings-section-collapse"
+                                    data-open={isItemOpen ? 'true' : 'false'}
+                                  >
+                                    <div className="border-t theme-border/60 px-3.5 py-2.5 space-y-1.5">
+                                      {def.key === 'settings.export' && (
+                                        <div className="space-y-2.5">
+                                          <div className="grid grid-cols-2 gap-1.5">
+                                            {(
+                                              [
+                                                { id: 'xlsx', label: 'إكسل (XLSX)', icon: 'file-spreadsheet' },
+                                                { id: 'csv', label: 'جدول نصي (CSV)', icon: 'file-text' },
+                                                { id: 'vcf', label: 'جهات اتصال (VCF)', icon: 'contact' },
+                                                { id: 'html', label: 'صفحة ويب (HTML)', icon: 'globe' },
+                                              ] as const
+                                            ).map((opt) => {
+                                              const isSelected = gearExportFormat === opt.id;
+                                              return (
+                                                <button
+                                                  key={opt.id}
+                                                  type="button"
+                                                  aria-pressed={isSelected}
+                                                  onClick={() => setGearExportFormat(opt.id)}
+                                                  className={`min-h-[44px] flex items-center gap-2 rounded-xl border px-2.5 py-2 text-xs text-right transition-colors ${
+                                                    isSelected
+                                                      ? 'border-[var(--app-primary-strong)] theme-accent-soft font-bold text-[var(--app-text)]'
+                                                      : 'theme-border theme-elevated font-semibold text-[var(--app-text)] hover:opacity-90'
+                                                  }`}
+                                                >
+                                                  <Icon
+                                                    name={opt.icon}
+                                                    size={18}
+                                                    className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0"
+                                                  />
+                                                  <span className="min-w-0 truncate">{opt.label}</span>
+                                                </button>
+                                              );
+                                            })}
+                                          </div>
+
+                                          <div className="border-t theme-border/60 pt-2.5 space-y-2">
+                                            <div>
+                                              <label
+                                                htmlFor="gear-export-scope"
+                                                className="block text-xs font-bold theme-muted-text mb-1"
+                                              >
+                                                نطاق التصدير
+                                              </label>
+                                              <select
+                                                id="gear-export-scope"
+                                                value={effectiveGearExportScope}
+                                                onChange={(e) =>
+                                                  setGearExportScope(
+                                                    e.target.value as
+                                                      | 'all'
+                                                      | 'selected'
+                                                      | 'batch'
+                                                      | 'governorate'
+                                                  )
+                                                }
+                                                className="w-full min-h-[44px] rounded-xl border theme-border theme-elevated px-3 text-xs font-semibold text-[var(--app-text)] focus:border-[var(--app-primary-strong)] focus:outline-none"
+                                              >
+                                                {selectedContacts.length > 0 && (
+                                                  <option value="selected">
+                                                    الجهات المحددة ({selectedContacts.length})
+                                                  </option>
+                                                )}
+                                                <option value="all">
+                                                  تحديد الكل ({contacts.length})
+                                                </option>
+                                                <option value="batch">حسب الدفعة</option>
+                                                <option value="governorate">حسب المحافظة</option>
+                                              </select>
+                                            </div>
+
+                                            {effectiveGearExportScope === 'batch' && (
+                                              <div>
+                                                <label
+                                                  htmlFor="gear-export-batch"
+                                                  className="block text-[11px] font-semibold theme-muted-text mb-1"
+                                                >
+                                                  رقم الدفعة
+                                                </label>
+                                                <select
+                                                  id="gear-export-batch"
+                                                  value={effectiveGearExportBatch}
+                                                  onChange={(e) => setGearExportBatch(e.target.value)}
+                                                  className="w-full min-h-[44px] rounded-xl border theme-border theme-elevated px-3 text-xs font-semibold text-[var(--app-text)] focus:border-[var(--app-primary-strong)] focus:outline-none"
+                                                >
+                                                  {gearExportBatches.length === 0 ? (
+                                                    <option value="">لا توجد دفعات</option>
+                                                  ) : (
+                                                    gearExportBatches.map((b) => (
+                                                      <option key={b} value={b}>
+                                                        الدفعة {b}
+                                                      </option>
+                                                    ))
+                                                  )}
+                                                </select>
+                                              </div>
+                                            )}
+
+                                            {effectiveGearExportScope === 'governorate' && (
+                                              <div>
+                                                <label
+                                                  htmlFor="gear-export-gov"
+                                                  className="block text-[11px] font-semibold theme-muted-text mb-1"
+                                                >
+                                                  المحافظة
+                                                </label>
+                                                <select
+                                                  id="gear-export-gov"
+                                                  value={effectiveGearExportGov}
+                                                  onChange={(e) => setGearExportGov(e.target.value)}
+                                                  className="w-full min-h-[44px] rounded-xl border theme-border theme-elevated px-3 text-xs font-semibold text-[var(--app-text)] focus:border-[var(--app-primary-strong)] focus:outline-none"
+                                                >
+                                                  {gearExportGovernorates.map((g) => (
+                                                    <option key={g} value={g}>
+                                                      {g}
+                                                    </option>
+                                                  ))}
+                                                </select>
+                                              </div>
+                                            )}
+
+                                            <div className="flex items-center justify-between gap-2 rounded-xl border theme-border theme-elevated px-3 py-2 text-xs">
+                                              <span className="theme-muted-text">
+                                                عدد الجهات الجاهزة للتصدير
+                                              </span>
+                                              <strong className="tabular-nums font-bold">
+                                                {gearExportTargets.length}
+                                              </strong>
+                                            </div>
+
+                                            <button
+                                              type="button"
+                                              disabled={gearExportTargets.length === 0 || gearExporting}
+                                              onClick={handleGearDirectExport}
+                                              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--app-primary-strong)] px-4 text-xs font-bold text-[var(--app-on-accent)] hover:opacity-90 disabled:opacity-50 transition-opacity"
+                                            >
+                                              <Icon name="download" size={18} className="h-4 w-4 shrink-0" />
+                                              <span>
+                                                {gearExporting
+                                                  ? 'جارٍ التجهيز...'
+                                                  : `تنزيل الملف (${gearExportFormat.toUpperCase()})`}
+                                              </span>
+                                            </button>
+                                          </div>
+                                        </div>
+                                      )}
+
+                                      {def.key === 'settings.check_updates' && (
+                                        <>
+                                          {isItemOpen && (
+                                            <div className="flex items-center justify-between gap-2 rounded-lg border theme-border theme-elevated px-3 py-1.5 text-xs">
+                                              <span className="theme-muted-text">رقم الإصدار</span>
+                                              <span dir="ltr" className="font-mono font-semibold tabular-nums">
+                                                v{APP_VERSION}
+                                              </span>
+                                            </div>
+                                          )}
+                                          <button
+                                            type="button"
+                                            onClick={meta.onSelect}
+                                            className="w-full min-h-[44px] flex items-center gap-2.5 rounded-xl border theme-border theme-elevated px-3 text-xs font-semibold text-right hover:opacity-90"
+                                          >
+                                            {meta.icon}
+                                            <span>فحص التحديثات الآن</span>
+                                          </button>
+                                          {appUpdateEval.hasUpdate && appUpdateConfig && (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setShowAppUpdateNoticeModal(true);
+                                              }}
+                                              className="w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl border theme-border theme-accent-soft px-3 text-xs font-semibold text-right hover:opacity-90"
+                                            >
+                                              <span>عرض تفاصيل التحديث</span>
+                                              <span dir="ltr" className="font-mono text-[11px]">
+                                                v{appUpdateConfig.versionName}
+                                              </span>
+                                            </button>
+                                          )}
+                                        </>
+                                      )}
+
+                                      {def.key === 'settings.trash' && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            data-active-setting={
+                                              activeGearSettingKey === 'settings.trash' &&
+                                              !trashInitialEmptyConfirm
+                                                ? 'true'
+                                                : undefined
+                                            }
+                                            onClick={() =>
+                                              openAuthorizedSettingsSubPage(
+                                                'settings.trash',
+                                                { kind: 'trash', trashEmptyConfirm: false },
+                                                () => {
+                                                  setTrashInitialEmptyConfirm(false);
+                                                  setShowTrashModal(true);
+                                                }
+                                              )
+                                            }
+                                            className="settings-option w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl border theme-border theme-elevated px-3 text-xs font-semibold text-right hover:opacity-90"
+                                          >
+                                            <span className="flex items-center gap-2.5 min-w-0">
+                                              <Icon
+                                                name="rotate-ccw"
+                                                size={18}
+                                                className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0"
+                                              />
+                                              <span>عرض واستعادة السجلات</span>
+                                            </span>
+                                            <span className="rounded-full theme-accent-soft px-2 py-0.5 text-[11px] font-bold tabular-nums shrink-0">
+                                              {trashCount}
+                                            </span>
+                                          </button>
+                                          {canUseSuperAdminFeatures && (
+                                            <button
+                                              type="button"
+                                              disabled={gearEmptyingTrash || !isOnline}
+                                              onClick={handleGearDirectEmptyTrash}
+                                              className="w-full min-h-[44px] flex items-center gap-2.5 rounded-xl border theme-border theme-elevated px-3 text-xs font-semibold text-red-600 dark:text-red-300 text-right hover:opacity-90 disabled:opacity-50"
+                                            >
+                                              <Icon name="trash" size={18} className="h-4 w-4 shrink-0" />
+                                              <span>
+                                                {gearEmptyingTrash
+                                                  ? 'جارٍ الإفراغ...'
+                                                  : 'إفراغ سلة المحذوفات'}
+                                              </span>
+                                            </button>
+                                          )}
+                                        </>
+                                      )}
+
+                                      {def.key === 'settings.backups' && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            disabled={gearCreatingBackup || !isOnline}
+                                            onClick={handleGearDirectCreateBackup}
+                                            className="w-full min-h-[44px] flex items-center gap-2.5 rounded-xl border theme-border theme-elevated px-3 text-xs font-semibold text-right hover:opacity-90 disabled:opacity-50"
+                                          >
+                                            <Icon
+                                              name="hard-drive"
+                                              size={18}
+                                              className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0"
+                                            />
+                                            <span>
+                                              {gearCreatingBackup
+                                                ? 'جارٍ إنشاء النسخة...'
+                                                : 'إنشاء نسخة احتياطية'}
+                                            </span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            data-active-setting={
+                                              activeGearSettingKey === 'settings.backups' &&
+                                              backupsInitialFocus === 'restore_latest'
+                                                ? 'true'
+                                                : undefined
+                                            }
+                                            onClick={() =>
+                                              openAuthorizedSettingsSubPage(
+                                                'settings.backups',
+                                                { kind: 'backups', backupsFocusSection: 'restore_latest' },
+                                                () => {
+                                                  setBackupsInitialFocus('restore_latest');
+                                                  setShowBackupsModal(true);
+                                                }
+                                              )
+                                            }
+                                            className="settings-option w-full min-h-[44px] flex items-center gap-2.5 rounded-xl border theme-border theme-elevated px-3 text-xs font-semibold text-right hover:opacity-90"
+                                          >
+                                            <Icon
+                                              name="rotate-ccw"
+                                              size={18}
+                                              className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0"
+                                            />
+                                            <span>استعادة من آخر نسخة احتياطية</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            data-active-setting={
+                                              activeGearSettingKey === 'settings.backups' &&
+                                              backupsInitialFocus === 'restore'
+                                                ? 'true'
+                                                : undefined
+                                            }
+                                            onClick={() =>
+                                              openAuthorizedSettingsSubPage(
+                                                'settings.backups',
+                                                { kind: 'backups', backupsFocusSection: 'restore' },
+                                                () => {
+                                                  setBackupsInitialFocus('restore');
+                                                  setShowBackupsModal(true);
+                                                }
+                                              )
+                                            }
+                                            className="settings-option w-full min-h-[44px] flex items-center gap-2.5 rounded-xl border theme-border theme-elevated px-3 text-xs font-semibold text-right hover:opacity-90"
+                                          >
+                                            <Icon
+                                              name="database"
+                                              size={18}
+                                              className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0"
+                                            />
+                                            <span>عرض النسخ الاحتياطية</span>
+                                          </button>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
                               );
                             })}
+                            {section.id === 'super_admin' && showGearToolsBar && (() => {
+                              const hubKey = 'unified.search_inspection_hub';
+                              const isHubOpen = Boolean(expandedSettingsItems[hubKey]);
+                              return (
+                                <div
+                                  key={hubKey}
+                                  className="rounded-xl border theme-border theme-surface overflow-hidden"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleSettingsItem(hubKey)}
+                                    aria-expanded={isHubOpen}
+                                    aria-controls={`settings-item-${hubKey}`}
+                                    data-active-setting={canRenderHubSubModal ? 'true' : undefined}
+                                    className="settings-option w-full min-h-[48px] px-3.5 py-2.5 text-right font-medium hover:opacity-90 flex items-center justify-between gap-2.5"
+                                  >
+                                    <span className="flex items-center gap-2.5 min-w-0">
+                                      <Icon
+                                        name="layers"
+                                        size={20}
+                                        className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0"
+                                      />
+                                      <span className="min-w-0 whitespace-normal sm:whitespace-nowrap">
+                                        مركز البحث والفحص
+                                      </span>
+                                    </span>
+                                    <span className="flex items-center gap-2 shrink-0">
+                                      {duplicateContactsBadgeCount > 0 && canOpenDuplicateAddresses && (
+                                        <span className="rounded-full theme-accent-soft px-2 py-0.5 text-[11px] font-bold tabular-nums shrink-0">
+                                          {duplicateContactsBadgeCount}
+                                        </span>
+                                      )}
+                                      <Icon
+                                        name="chevron-down"
+                                        size={20}
+                                        className={`h-5 w-5 text-[var(--app-primary-strong)] transition-transform duration-200 ease-out shrink-0 ${
+                                          isHubOpen ? 'rotate-0' : 'rotate-90'
+                                        }`}
+                                      />
+                                    </span>
+                                  </button>
+                                  <div
+                                    id={`settings-item-${hubKey}`}
+                                    className="settings-section-collapse"
+                                    data-open={isHubOpen ? 'true' : 'false'}
+                                  >
+                                    <div className="border-t theme-border/60 px-3.5 py-2.5 space-y-1.5">
+                                      {canOpenFindReplace && (
+                                        <button
+                                          type="button"
+                                          data-active-setting={
+                                            activeGearSettingKey === 'settings.find_replace'
+                                              ? 'true'
+                                              : undefined
+                                          }
+                                          onClick={() =>
+                                            openSearchInspectionHub(
+                                              'find_replace',
+                                              'settings.find_replace'
+                                            )
+                                          }
+                                          className="settings-option w-full min-h-[44px] flex items-center gap-2.5 rounded-xl border theme-border theme-elevated px-3 text-xs font-semibold text-right hover:opacity-90"
+                                        >
+                                          <Icon
+                                            name="replace"
+                                            size={18}
+                                            className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0"
+                                          />
+                                          <span>البحث والاستبدال</span>
+                                        </button>
+                                      )}
+                                      {canOpenDuplicateAddresses && (
+                                        <button
+                                          type="button"
+                                          data-active-setting={
+                                            activeGearSettingKey === 'settings.duplicate_addresses'
+                                              ? 'true'
+                                              : undefined
+                                          }
+                                          onClick={() =>
+                                            openSearchInspectionHub(
+                                              'duplicate_addresses',
+                                              'settings.duplicate_addresses'
+                                            )
+                                          }
+                                          className="settings-option w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl border theme-border theme-elevated px-3 text-xs font-semibold text-right hover:opacity-90"
+                                        >
+                                          <span className="flex items-center gap-2.5 min-w-0">
+                                            <Icon
+                                              name="sparkles"
+                                              size={18}
+                                              className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0"
+                                            />
+                                            <span>العناوين المتكررة</span>
+                                          </span>
+                                          {duplicateContactsBadgeCount > 0 && (
+                                            <span className="rounded-full theme-accent-soft px-2 py-0.5 text-[11px] font-bold tabular-nums shrink-0">
+                                              {duplicateContactsBadgeCount}
+                                            </span>
+                                          )}
+                                        </button>
+                                      )}
+                                      {canUseGlobalDuplicates && (
+                                        <button
+                                          type="button"
+                                          data-active-setting={
+                                            activeGearSettingKey === 'settings.global_duplicates'
+                                              ? 'true'
+                                              : undefined
+                                          }
+                                          onClick={() =>
+                                            openSearchInspectionHub(
+                                              'global_duplicates',
+                                              'settings.global_duplicates'
+                                            )
+                                          }
+                                          className="settings-option w-full min-h-[44px] flex items-center gap-2.5 rounded-xl border theme-border theme-elevated px-3 text-xs font-semibold text-right hover:opacity-90"
+                                        >
+                                          <Icon
+                                            name="layers"
+                                            size={18}
+                                            className="h-4 w-4 text-[var(--app-primary-strong)] shrink-0"
+                                          />
+                                          <span>البحث الشامل</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })()}
                           </div>
                         </div>
                       ))
@@ -5633,524 +7057,84 @@ function ContactsDirectoryApp() {
               );
             })()}
 
-            <div className="border-t theme-border px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="border-t theme-border px-3.5 py-3 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
               {account ? (
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <button
                     type="button"
                     onClick={handleSignOut}
-                    className="min-h-[48px] rounded-xl border theme-border theme-elevated px-4 text-xs font-semibold text-red-600 dark:text-red-300 hover:opacity-90 flex items-center gap-2"
+                    className="min-h-[48px] rounded-xl border theme-border theme-elevated px-3 text-xs font-semibold text-red-600 dark:text-red-300 hover:opacity-90 flex items-center gap-1.5 whitespace-nowrap"
                   >
-                    <Icon name="log-out" size={20} className="h-4 w-4" />
+                    <Icon name="log-out" size={20} className="h-4 w-4 shrink-0" />
                     <span>تسجيل الخروج</span>
                   </button>
                   <button
                     type="button"
+                    data-active-setting={dockAuthModalInGear ? 'true' : undefined}
                     onClick={handleOpenSwitchAccount}
-                    className="min-h-[48px] rounded-xl border theme-border theme-elevated px-4 text-xs font-semibold text-[var(--app-primary-strong)] hover:opacity-90 flex items-center gap-2"
+                    className="settings-option min-h-[48px] rounded-xl border theme-border theme-elevated px-3 text-xs font-semibold text-[var(--app-primary-strong)] hover:opacity-90 flex items-center gap-1.5 whitespace-nowrap"
                   >
-                    <Icon name="users" size={20} className="h-4 w-4" />
+                    <Icon name="users" size={20} className="h-4 w-4 shrink-0" />
                     <span>تبديل الحساب</span>
                   </button>
                 </div>
               ) : (
                 <button
                   type="button"
+                  data-active-setting={dockAuthModalInGear ? 'true' : undefined}
                   onClick={() => {
-                    setShowAllMenuModal(false);
-                    setAuthModalReason('');
-                    setShowAuthModal(true);
+                    openSettingsSubPage(
+                      { kind: 'switch_account', authViewMode: 'auto', passwordPromptAccount: null },
+                      () => {
+                        setAuthModalReason('');
+                        setShowAuthModal(true);
+                      }
+                    );
                   }}
-                  className="min-h-[48px] rounded-xl border border-[var(--app-primary-strong)] theme-accent-soft px-4 text-xs font-semibold text-[var(--app-primary-strong)] hover:opacity-90 flex items-center gap-2"
+                  className="settings-option min-h-[48px] rounded-xl border border-[var(--app-primary-strong)] theme-accent-soft px-3.5 text-xs font-semibold text-[var(--app-primary-strong)] hover:opacity-90 flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  <Icon name="log-in" size={20} className="h-4 w-4" />
+                  <Icon name="log-in" size={20} className="h-4 w-4 shrink-0" />
                   <span>تسجيل الدخول</span>
                 </button>
               )}
-              <span className="text-xs theme-muted-text tabular-nums">
-                الإصدار {APP_VERSION}
-              </span>
               <button
                 type="button"
-                onClick={closeSettingsCompletely}
-                className="settings-close-btn min-h-[48px] rounded-xl bg-[var(--app-primary-strong)] px-5 text-sm font-semibold text-[var(--app-on-accent)] hover:opacity-90"
+                onClick={requestCloseSettingsDrawer}
+                className="settings-close-btn min-h-[48px] rounded-xl bg-[var(--app-primary-strong)] px-4 text-sm font-semibold text-[var(--app-on-accent)] hover:opacity-90 whitespace-nowrap shrink-0"
               >
                 إغلاق
               </button>
             </div>
-          </div>
-        </div>
-      )}
+            </div>
 
-      {/* Auth Gate Modal (Triggered on Protected Actions, Explicit Login, or Switch Account) */}
-      {showAuthModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 overflow-hidden overscroll-none"
-          dir="rtl"
-          onClick={() => (isSwitchingAccount ? closeSettingsCompletely() : setShowAuthModal(false))}
-        >
-          <div
-            className="w-[90vw] max-w-full h-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xl text-right flex flex-col max-h-[90dvh] overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3 px-6 pt-5 pb-4 sm:px-7 border-b border-slate-200 dark:border-slate-700 shrink-0">
-              <div className="flex items-center gap-3 min-w-0">
-                {isSwitchingAccount && hasSettingsBack && (
-                  <SettingsBackButton onClick={goBackInSettings} />
-                )}
-                <h2 className="text-lg font-bold truncate">
-                  {isSwitchingAccount ? 'تبديل الحساب' : 'دليل الدفعة 40 و41'}
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => (isSwitchingAccount ? closeSettingsCompletely() : setShowAuthModal(false))}
-                className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
-                data-tooltip="إغلاق"
-                aria-label="إغلاق"
+            {hasConnectedGearSubPane && (
+              <div
+                className="settings-connected-subpane"
+                dir="rtl"
+                data-pane-size={connectedSubPaneSize}
+                role="region"
+                aria-label="تفاصيل القسم المحدد"
               >
-                <Icon name="x" />
-              </button>
-            </div>
-
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-6 sm:p-7 space-y-4">
-            {authModalReason && (
-              <div className="rounded-xl border border-teal-200 dark:border-teal-900/70 bg-teal-50 dark:bg-teal-950/40 px-4 py-2.5 text-xs font-medium text-[#004D46] dark:text-teal-200">
-                {authModalReason}
-              </div>
-            )}
-
-            {authError && (
-              <div className="rounded-xl border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300">
-                {authError}
-              </div>
-            )}
-
-            {authSuccess && (
-              <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-200">
-                {authSuccess}
-              </div>
-            )}
-
-            {showVerificationScreen && auth.currentUser && !emailVerifiedState ? (
-              <div className="space-y-4">
-                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 space-y-2.5">
-                  <div className="flex items-center gap-2 text-sm font-bold text-amber-900">
-                    <Icon name="mail" size={20} className="h-5 w-5 text-amber-600 shrink-0" />
-                    <span>توثيق البريد الإلكتروني</span>
-                  </div>
-                  <p className="text-xs text-amber-900 leading-relaxed break-words [overflow-wrap:anywhere]">
-                    أرسلنا رابط التوثيق إلى بريدك الإلكتروني{' '}
-                    <strong dir="ltr" className="break-all">{auth.currentUser.email}</strong>. افتح الرسالة واضغط على الرابط لإكمال التوثيق.
-                  </p>
-                  <p className="text-xs text-amber-800 leading-relaxed">
-                    <strong>ملاحظة:</strong> إذا لم تجد الرسالة في البريد الوارد، يرجى التحقق من مجلد الرسائل غير المرغوب فيها (Spam / Junk).
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={sendingVerification || verifyCooldown > 0}
-                  onClick={() => void handleSendVerificationEmail()}
-                  className="w-full rounded-xl bg-[#004D46] px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60 transition-opacity"
-                >
-                  {sendingVerification
-                    ? 'جارٍ إعادة الإرسال...'
-                    : verifyCooldown > 0
-                    ? `إعادة الإرسال بعد ${verifyCooldown} ثانية`
-                    : 'إعادة الإرسال'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowVerificationScreen(false);
-                    setShowAuthModal(false);
-                  }}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50"
-                >
-                  تصفح الدليل الآن
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void handleSignOut()}
-                  className="w-full rounded-xl border border-transparent px-4 py-2 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-                >
-                  تسجيل الخروج
-                </button>
-              </div>
-            ) : account && !account.active ? (
-              <div className="space-y-4">
-                <div className="rounded-xl border border-red-200 bg-red-50 p-4 space-y-2">
-                  <div className="text-sm font-bold text-red-900">
-                    هذا الحساب متوقف حالياً
-                  </div>
-                  <p className="text-xs text-red-800 leading-relaxed">
-                    مرحباً <strong>{account.displayName}</strong> (<span dir="ltr">{account.email}</span>). يمكنك تسجيل الخروج والاستمرار في التصفح المحلي.
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={refreshingAccount}
-                  onClick={() => void handleRefreshApproval()}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
-                >
-                  {refreshingAccount ? 'جارٍ التحقق...' : 'تحديث حالة الحساب'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAuthModal(false);
-                    void handleSignOut();
-                  }}
-                  className="w-full rounded-xl border border-transparent px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100"
-                >
-                  تسجيل الخروج والعودة لوضع الزائر
-                </button>
-              </div>
-            ) : auth.currentUser && !account && (loadingProfile || signingInEmail || refreshingAccount) ? (
-              <div className="rounded-xl border border-teal-200 dark:border-teal-900/70 bg-teal-50/70 dark:bg-teal-950/30 p-5 flex items-center justify-center gap-2.5 text-sm font-semibold text-[#004D46] dark:text-teal-200">
-                <Icon name="refresh-cw" size={20} className="h-4 w-4 animate-spin shrink-0" />
-                <span>جارٍ تحميل بيانات الحساب من السحابة...</span>
-              </div>
-            ) : auth.currentUser && !account ? (
-              <div className="space-y-4">
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-2">
-                  <div className="text-sm font-bold text-amber-900">
-                    نجحت المصادقة — تعذر تحميل بيانات الحساب من السحابة
-                  </div>
-                  <p className="text-xs text-amber-800 leading-relaxed">
-                    تم التحقق من هويتك لحساب (<span dir="ltr">{auth.currentUser.email || auth.currentUser.uid}</span>)، لكن تعذر تحميل بيانات الحساب حالياً. يمكنك إعادة المحاولة أو تسجيل الخروج.
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={refreshingAccount}
-                  onClick={() => void handleRefreshApproval()}
-                  className="w-full rounded-xl bg-[#004D46] px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
-                >
-                  {refreshingAccount ? 'جارٍ إعادة التحقق...' : 'إعادة محاولة تحميل الحساب'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAuthModal(false);
-                    void handleSignOut();
-                  }}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  تسجيل الخروج والعودة لوضع الزائر
-                </button>
-              </div>
-            ) : authViewMode === 'password_only' && passwordPromptAccount ? (
-              <SavedAccountPasswordPrompt
-                savedAccount={passwordPromptAccount}
-                password={loginPassword}
-                showPassword={showLoginPassword}
-                rememberMe={rememberMe}
-                signingIn={signingInEmail}
-                onPasswordChange={setLoginPassword}
-                onToggleShowPassword={() => setShowLoginPassword((prev) => !prev)}
-                onRememberMeChange={setRememberMe}
-                onForgotPassword={() => {
-                  setForgotEmailPrefill(passwordPromptAccount.email);
-                  setForgotError('');
-                  setForgotSuccess('');
-                  setShowForgotPasswordModal(true);
-                }}
-                onSubmit={handleSavedAccountPasswordSignIn}
-                onGoogleFallback={() => void handleGoogleSignIn()}
-                onBack={() => {
-                  if (
-                    isSwitchingAccountRef.current &&
-                    settingsStackRef.current.length > 0 &&
-                    settingsStackRef.current[settingsStackRef.current.length - 1].kind === 'switch_account'
-                  ) {
-                    goBackInSettings();
-                    return;
-                  }
-                  setAuthError('');
-                  setAuthSuccess('');
-                  setLoginPassword('');
-                  setPasswordPromptAccount(null);
-                  setAuthViewMode('auto');
-                }}
-              />
-            ) : authViewMode === 'auto' && savedAccounts.length > 0 ? (
-              <SavedAccountsGrid
-                savedAccounts={savedAccounts}
-                signingInUid={signingInSavedUid}
-                onSelectAccount={(acc) => void handleSelectSavedAccount(acc)}
-                onRemoveAccount={handleRemoveSavedAccount}
-                onUseAnotherAccount={() => {
-                  setAuthError('');
-                  setAuthSuccess('');
-                  setLoginPassword('');
-                  setAuthMode('login');
-                  if (isSwitchingAccountRef.current) {
-                    openSettingsSubPage({ kind: 'switch_account', authViewMode: 'form' }, () =>
-                      setAuthViewMode('form')
-                    );
-                  } else {
-                    setAuthViewMode('form');
-                  }
-                }}
-              />
-            ) : (
-              <div className="space-y-4">
-                {savedAccounts.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (
-                        isSwitchingAccountRef.current &&
-                        settingsStackRef.current.length > 0 &&
-                        settingsStackRef.current[settingsStackRef.current.length - 1].kind === 'switch_account'
-                      ) {
-                        goBackInSettings();
-                        return;
-                      }
-                      setAuthError('');
-                      setAuthSuccess('');
-                      setAuthViewMode('auto');
-                    }}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#004D46] dark:text-teal-300 hover:underline"
+                <div key={connectedSubPaneKey} className="settings-connected-subpane-body">
+                  <React.Suspense
+                    fallback={
+                      <div className="p-6 text-center text-xs theme-muted-text">
+                        جارٍ التحميل...
+                      </div>
+                    }
                   >
-                    <Icon name="arrow-right" size={16} className="h-4 w-4" />
-                    <span>العودة إلى الحسابات المحفوظة</span>
-                  </button>
-                )}
-
-                {/* Primary prominent CTA: Google Sign-In */}
-                <button
-                  type="button"
-                  onClick={() => void handleGoogleSignIn()}
-                  className="w-full flex items-center justify-center gap-3 rounded-xl bg-[#004D46] px-5 py-3.5 text-sm sm:text-base font-bold text-white shadow-md hover:opacity-95 active:scale-[0.99] transition-all"
-                >
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-[#004D46] shrink-0">
-                    <Icon name="google" size={20} className="h-4 w-4" />
-                  </span>
-                  <span>المتابعة عبر حساب جوجل</span>
-                </button>
-
-                <div className="flex items-center gap-3 py-0.5">
-                  <div className="h-px flex-1 bg-slate-200 dark:bg-slate-700" />
-                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    أو باستخدام البريد الإلكتروني وكلمة المرور
-                  </span>
-                  <div className="h-px flex-1 bg-slate-200 dark:bg-slate-700" />
-                </div>
-
-                {/* Secondary Option: Email & Password */}
-                <div className="space-y-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 p-3.5">
-                  <div className="grid grid-cols-2 rounded-xl bg-slate-200/70 dark:bg-slate-900/70 p-1 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthMode('login');
-                        setAuthError('');
-                        setAuthSuccess('');
-                      }}
-                      className={`rounded-lg py-1.5 text-xs font-bold transition-colors ${
-                        authMode === 'login'
-                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-2xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                      }`}
-                    >
-                      تسجيل الدخول
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthMode('register');
-                        setAuthError('');
-                        setAuthSuccess('');
-                      }}
-                      className={`rounded-lg py-1.5 text-xs font-bold transition-colors ${
-                        authMode === 'register'
-                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-2xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                      }`}
-                    >
-                      إنشاء حساب جديد
-                    </button>
-                  </div>
-
-                  {authMode === 'login' ? (
-                    <form onSubmit={handleEmailSignIn} noValidate className="space-y-3">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                          البريد الإلكتروني
-                        </label>
-                        <div className="relative">
-                          <Icon name="mail" size={20} className="text-slate-400 dark:text-slate-500 absolute right-3 top-3" />
-                          <input
-                            type="email"
-                            autoComplete="email"
-                            dir="ltr"
-                            value={loginEmail}
-                            onChange={(e) => setLoginEmail(e.target.value)}
-                            placeholder="name@example.com"
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 pr-9 pl-3 py-2 text-sm text-left focus:border-[#004D46] focus:outline-none"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <div className="flex items-center justify-between mb-1">
-                          <label className="text-xs font-medium text-slate-700 dark:text-slate-300">كلمة المرور</label>
-                          <button
-                            type="button"
-                            onClick={handleOpenForgotPassword}
-                            className="text-[11px] font-medium text-[#004D46] dark:text-teal-300 hover:underline"
-                          >
-                            نسيت كلمة المرور؟
-                          </button>
-                        </div>
-                        <div className="relative">
-                          <Icon name="lock" size={20} className="text-slate-400 dark:text-slate-500 absolute right-3 top-3" />
-                          <input
-                            type={showLoginPassword ? 'text' : 'password'}
-                            autoComplete="current-password"
-                            dir="ltr"
-                            value={loginPassword}
-                            onChange={(e) => setLoginPassword(e.target.value)}
-                            placeholder="••••••••"
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 pr-9 pl-10 py-2 text-sm text-left focus:border-[#004D46] focus:outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowLoginPassword((prev) => !prev)}
-                            className="absolute left-2.5 top-2 rounded-lg p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                            aria-label={showLoginPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                            title={showLoginPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                          >
-                            {showLoginPassword ? <Icon name="eye-off" size={20} className="h-4 w-4" /> : <Icon name="eye" size={20} className="h-4 w-4" />}
-                          </button>
-                        </div>
-                        <label className="mt-2 inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={rememberMe}
-                            onChange={(e) => setRememberMe(e.target.checked)}
-                            className="h-4 w-4 rounded border-slate-300 accent-[#004D46]"
-                          />
-                          <span>تذكّرني</span>
-                        </label>
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={signingInEmail}
-                        className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-5 py-2.5 text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors"
-                      >
-                        {signingInEmail ? 'جارٍ تسجيل الدخول...' : 'تسجيل الدخول'}
-                      </button>
-                    </form>
-                  ) : (
-                    <form onSubmit={handleEmailRegister} noValidate className="space-y-3">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                          اسم المستخدم
-                        </label>
-                        <input
-                          type="text"
-                          dir="ltr"
-                          autoComplete="username"
-                          value={registerName}
-                          onChange={(e) => setRegisterName(e.target.value)}
-                          placeholder="ahmed2025"
-                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm text-left focus:border-[#004D46] focus:outline-none"
-                        />
-                        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                          أحرف إنجليزية وأرقام فقط دون مسافات (من 2 إلى 30 خانة).
-                        </p>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                          البريد الإلكتروني
-                        </label>
-                        <div className="relative">
-                          <Icon name="mail" size={20} className="text-slate-400 dark:text-slate-500 absolute right-3 top-3" />
-                          <input
-                            type="email"
-                            autoComplete="email"
-                            dir="ltr"
-                            value={registerEmail}
-                            onChange={(e) => setRegisterEmail(e.target.value)}
-                            placeholder="name@example.com"
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 pr-9 pl-3 py-2 text-sm text-left focus:border-[#004D46] focus:outline-none"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                          كلمة المرور (6 خانات على الأقل)
-                        </label>
-                        <div className="relative">
-                          <Icon name="lock" size={20} className="text-slate-400 dark:text-slate-500 absolute right-3 top-3" />
-                          <input
-                            type={showRegisterPassword ? 'text' : 'password'}
-                            autoComplete="new-password"
-                            dir="ltr"
-                            value={registerPassword}
-                            onChange={(e) => setRegisterPassword(e.target.value)}
-                            placeholder="••••••••"
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 pr-9 pl-10 py-2 text-sm text-left focus:border-[#004D46] focus:outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowRegisterPassword((prev) => !prev)}
-                            className="absolute left-2.5 top-2 rounded-lg p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                            aria-label={showRegisterPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                            title={showRegisterPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                          >
-                            {showRegisterPassword ? <Icon name="eye-off" size={20} className="h-4 w-4" /> : <Icon name="eye" size={20} className="h-4 w-4" />}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                          تأكيد كلمة المرور
-                        </label>
-                        <div className="relative">
-                          <Icon name="lock" size={20} className="text-slate-400 dark:text-slate-500 absolute right-3 top-3" />
-                          <input
-                            type={showRegisterPassword ? 'text' : 'password'}
-                            autoComplete="new-password"
-                            dir="ltr"
-                            value={registerConfirm}
-                            onChange={(e) => setRegisterConfirm(e.target.value)}
-                            placeholder="••••••••"
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 pr-9 pl-3 py-2 text-sm text-left focus:border-[#004D46] focus:outline-none"
-                          />
-                        </div>
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={registering}
-                        className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-5 py-2.5 text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors"
-                      >
-                        {registering ? 'جارٍ إنشاء الحساب...' : 'إنشاء الحساب'}
-                      </button>
-                    </form>
-                  )}
+                    {renderSettingsSubModals(true)}
+                    {dockAuthModalInGear && renderAuthGateModal(true)}
+                  </React.Suspense>
                 </div>
               </div>
             )}
-            </div>
           </div>
         </div>
       )}
+
+      {/* Auth Gate Modal (Triggered on Protected Actions or Explicit Standalone Login) */}
+      {showAuthModal && !dockAuthModalInGear && renderAuthGateModal(false)}
 
       {showForgotPasswordModal && (
         <React.Suspense fallback={null}>

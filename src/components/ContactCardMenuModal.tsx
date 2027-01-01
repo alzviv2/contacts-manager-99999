@@ -171,8 +171,8 @@ export const ContactCardMenuModal: React.FC<ContactCardMenuModalProps> = ({
       key: 'trash',
       label:
         userRole === 'user' && onRequestDelete
-          ? 'طلب حذف جهة الاتصال'
-          : 'نقل إلى سلة المحذوفات',
+          ? 'طلب حذف'
+          : 'حذف',
       icon: <Icon name="trash" />,
       className:
         'border-red-200 dark:border-red-900/60 bg-red-50/80 dark:bg-red-950/30 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/50',
@@ -280,6 +280,7 @@ export const ContactCardMenuModal: React.FC<ContactCardMenuModalProps> = ({
       onClick={onClose}
     >
       <div
+        data-anchor-max-width="440"
         className="w-[90vw] max-w-full h-auto rounded-2xl border theme-surface shadow-2xl flex flex-col max-h-[90dvh]"
         onClick={(e) => e.stopPropagation()}
       >
@@ -537,6 +538,7 @@ export const ContactCardMenuModal: React.FC<ContactCardMenuModalProps> = ({
           }}
         >
           <div
+            data-anchor-max-width="500"
             className="w-[90vw] max-w-full h-auto rounded-2xl border theme-surface shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >

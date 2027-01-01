@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import { SettingsBackButton } from './SettingsBackButton';
 import {
@@ -35,6 +35,8 @@ interface FindReplaceModalProps {
   onToast?: (msg: string) => void;
   onClose: () => void;
   onBack?: () => void;
+  embedded?: boolean;
+  onSummaryCountChange?: (label: string | null) => void;
 }
 
 function renderHighlightedText(
@@ -81,6 +83,8 @@ export const FindReplaceModal: React.FC<FindReplaceModalProps> = ({
   onToast,
   onClose,
   onBack,
+  embedded = false,
+  onSummaryCountChange,
 }) => {
   const modalContainerRef = useRef<HTMLDivElement | null>(null);
   const controlsContainerRef = useRef<HTMLDivElement | null>(null);
@@ -148,6 +152,23 @@ export const FindReplaceModal: React.FC<FindReplaceModalProps> = ({
     () => selectedMatches.reduce((acc, m) => acc + (m.matchCount ?? 1), 0),
     [selectedMatches]
   );
+
+  useEffect(() => {
+    if (!embedded || !onSummaryCountChange) return;
+    if (findText.length === 0) {
+      onSummaryCountChange(null);
+    } else {
+      onSummaryCountChange(
+        `المطابقات: ${scanResult.totalMatchesCount} · الجهات: ${scanResult.uniqueContactsCount}`
+      );
+    }
+  }, [
+    embedded,
+    findText.length,
+    onSummaryCountChange,
+    scanResult.totalMatchesCount,
+    scanResult.uniqueContactsCount,
+  ]);
 
   if (!isAuthorizedAdmin) {
     return null;
@@ -366,18 +387,18 @@ export const FindReplaceModal: React.FC<FindReplaceModalProps> = ({
     }
   };
 
-  return (
+  const content = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2 sm:p-4 overflow-hidden overscroll-none"
-      dir="rtl"
-      onClick={onClose}
+      ref={modalContainerRef}
+      className={
+        embedded
+          ? 'flex flex-col flex-1 min-h-0 overflow-hidden'
+          : 'w-[90vw] max-w-full h-auto rounded-2xl border theme-surface shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden'
+      }
+      onClick={embedded ? undefined : (e) => e.stopPropagation()}
     >
-      <div
-        ref={modalContainerRef}
-        className="w-[90vw] max-w-full h-auto rounded-2xl border theme-surface shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Fixed Header */}
+      {/* Fixed Header (hidden when embedded in unified hub) */}
+      {!embedded && (
         <div className="flex items-center justify-between border-b theme-border px-4 sm:px-6 py-3 sm:py-4 shrink-0 gap-3">
           <div className="flex items-center gap-3 min-w-0">
             {onBack && <SettingsBackButton onClick={onBack} />}
@@ -417,6 +438,7 @@ export const FindReplaceModal: React.FC<FindReplaceModalProps> = ({
             <Icon name="x" className="h-5 w-5" />
           </button>
         </div>
+      )}
 
         {/* Fixed Top Controls & Action Buttons */}
         <div
@@ -618,7 +640,11 @@ export const FindReplaceModal: React.FC<FindReplaceModalProps> = ({
 
           {/* Confirm Apply Bar */}
           {showConfirmApply && selectedMatches.length > 0 && (
-            <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div
+              role="alertdialog"
+              aria-label="تأكيد التطبيق"
+              className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
               <div className="flex items-start gap-2.5">
                 <Icon
                   name="alert-triangle"
@@ -854,15 +880,30 @@ export const FindReplaceModal: React.FC<FindReplaceModalProps> = ({
           <div className="text-xs theme-muted-text tabular-nums">
             المحدد للتطبيق: <strong>{selectedMatches.length}</strong>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl border theme-border px-4 py-2 text-xs font-semibold hover:bg-black/5 dark:hover:bg-white/10"
-          >
-            إغلاق
-          </button>
+          {!embedded && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border theme-border px-4 py-2 text-xs font-semibold hover:bg-black/5 dark:hover:bg-white/10"
+            >
+              إغلاق
+            </button>
+          )}
         </div>
-      </div>
+    </div>
+  );
+
+  if (embedded) {
+    return content;
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2 sm:p-4 overflow-hidden overscroll-none"
+      dir="rtl"
+      onClick={onClose}
+    >
+      {content}
     </div>
   );
 };

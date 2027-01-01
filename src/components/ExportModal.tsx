@@ -10,7 +10,6 @@ import { exportContacts, type ExportFormat } from '../services/exportEngine';
 import type { Contact } from '../types/contact';
 
 type ExportScope =
-  | 'filtered'
   | 'all'
   | 'selected'
   | 'batch'
@@ -19,9 +18,9 @@ type ExportScope =
 
 interface ExportModalProps {
   allContacts: Contact[];
-  filteredContacts: Contact[];
   selectedContacts: Contact[];
   initialSingleContact?: Contact | null;
+  initialFormat?: ExportFormat;
   onAfterExport: (count: number, format: ExportFormat, scopeLabel: string) => void;
   onClose: () => void;
   onBack?: () => void;
@@ -41,21 +40,21 @@ const EXPORT_FORMAT_OPTIONS: Array<{
 
 export const ExportModal: React.FC<ExportModalProps> = ({
   allContacts,
-  filteredContacts,
   selectedContacts,
   initialSingleContact,
+  initialFormat = 'xlsx',
   onAfterExport,
   onClose,
   onBack,
 }) => {
-  const [format, setFormat] = useState<ExportFormat>('xlsx');
+  const [format, setFormat] = useState<ExportFormat>(initialFormat);
   const [exporting, setExporting] = useState(false);
   const [scope, setScope] = useState<ExportScope>(
     initialSingleContact
       ? 'single'
       : selectedContacts.length > 0
       ? 'selected'
-      : 'filtered'
+      : 'all'
   );
 
   const batches = useMemo(
@@ -97,16 +96,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         const normGov = normalizeArabicText(selectedGov);
         return allContacts.filter((c) => normalizeArabicText(c.governorate) === normGov);
       }
-      case 'filtered':
+      case 'all':
       default:
-        return filteredContacts;
+        return allContacts;
     }
   }, [
     scope,
     initialSingleContact,
     selectedContacts,
     allContacts,
-    filteredContacts,
     selectedBatch,
     selectedGov,
   ]);
@@ -130,7 +128,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 overflow-hidden overscroll-none" dir="rtl">
-      <div className="w-[90vw] max-w-full h-auto rounded-2xl border theme-surface shadow-xl flex flex-col max-h-[90dvh] overflow-hidden">
+      <div
+        data-anchor-max-width="440"
+        className="w-[90vw] max-w-full h-auto rounded-2xl border theme-surface shadow-xl flex flex-col max-h-[90dvh] overflow-hidden"
+      >
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 px-6 py-4 shrink-0 gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             {onBack && <SettingsBackButton onClick={onBack} />}
@@ -185,7 +186,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               {selectedContacts.length > 0 && (
                 <option value="selected">الجهات المحددة ({selectedContacts.length})</option>
               )}
-              <option value="filtered">جميع النتائج بعد التصفية ({filteredContacts.length})</option>
               <option value="all">تحديد الكل ({allContacts.length})</option>
               <option value="batch">حسب الدفعة</option>
               <option value="governorate">حسب المحافظة</option>

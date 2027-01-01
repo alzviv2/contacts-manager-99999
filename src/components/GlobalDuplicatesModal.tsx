@@ -21,6 +21,8 @@ interface GlobalDuplicatesModalProps {
   onToast: (msg: string) => void;
   onClose: () => void;
   onBack?: () => void;
+  embedded?: boolean;
+  onSummaryCountChange?: (label: string | null) => void;
 }
 
 const TYPE_LABELS: Record<DuplicateType, string> = {
@@ -53,6 +55,8 @@ export const GlobalDuplicatesModal: React.FC<GlobalDuplicatesModalProps> = ({
   onToast,
   onClose,
   onBack,
+  embedded = false,
+  onSummaryCountChange,
 }) => {
   const isAuthorized =
     PermissionService.isSuperAdmin(account) &&
@@ -169,30 +173,41 @@ export const GlobalDuplicatesModal: React.FC<GlobalDuplicatesModalProps> = ({
       setSelectedIds(new Set());
       setShowConfirmDelete(false);
       onContactsDeleted(removedIds);
-      onToast(`تم حذف ${deletedCount} بطاقة نهائيًا`);
+      onToast(`تم نقل ${deletedCount} بطاقة إلى سلة المحذوفات`);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'تعذر حذف البطاقات المحددة');
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر نقل البطاقات المحددة إلى سلة المحذوفات');
       setShowConfirmDelete(false);
     } finally {
       setDeleting(false);
     }
   };
 
+  useEffect(() => {
+    if (!embedded || !onSummaryCountChange) return;
+    if (scanning || !scanResult) {
+      onSummaryCountChange(null);
+    } else {
+      onSummaryCountChange(
+        `المجموعات: ${scanResult.summary.totalGroups} · المكررة: ${scanResult.summary.duplicateCardsCount}`
+      );
+    }
+  }, [embedded, onSummaryCountChange, scanResult, scanning]);
+
   if (!isAuthorized) {
     return null;
   }
 
-  return (
+  const content = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2 sm:p-4"
-      dir="rtl"
-      onClick={onClose}
+      className={
+        embedded
+          ? 'flex flex-col flex-1 min-h-0 overflow-hidden'
+          : 'w-[94vw] max-w-4xl rounded-2xl border theme-border theme-surface shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden'
+      }
+      onClick={embedded ? undefined : (e) => e.stopPropagation()}
     >
-      <div
-        className="w-[94vw] max-w-4xl rounded-2xl border theme-border theme-surface shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
+      {/* Header (hidden when embedded in unified hub) */}
+      {!embedded && (
         <div className="flex items-center justify-between gap-3 border-b theme-border px-4 sm:px-6 py-4 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             {onBack && <SettingsBackButton onClick={onBack} disabled={deleting} />}
@@ -229,6 +244,7 @@ export const GlobalDuplicatesModal: React.FC<GlobalDuplicatesModalProps> = ({
             </button>
           </div>
         </div>
+      )}
 
         {/* Summary & Filters */}
         <div className="border-b theme-border px-4 sm:px-6 py-3 space-y-3 shrink-0">
@@ -283,11 +299,24 @@ export const GlobalDuplicatesModal: React.FC<GlobalDuplicatesModalProps> = ({
                 فحص {scanResult.summary.scannedContacts} بطاقة ({scanResult.summary.durationMs} مللي ثانية)
               </span>
             )}
+            {embedded && (
+              <button
+                type="button"
+                disabled={scanning || deleting}
+                onClick={() => void runScan(contacts)}
+                data-tooltip="إعادة الفحص"
+                aria-label="إعادة الفحص"
+                className="shrink-0 inline-flex items-center gap-1.5 rounded-xl border theme-border theme-elevated px-3 py-1.5 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+              >
+                <Icon name="refresh-cw" size={14} className={scanning ? 'animate-spin' : ''} />
+                <span>إعادة الفحص</span>
+              </button>
+            )}
           </div>
         </div>
 
         {/* Body */}
-        <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-3">
+        <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0 space-y-3">
           {errorMsg && (
             <div className="rounded-xl border border-red-200 bg-red-50 dark:border-red-900/60 dark:bg-red-950/30 px-4 py-3 text-xs text-red-700 dark:text-red-300">
               {errorMsg}
@@ -429,41 +458,56 @@ export const GlobalDuplicatesModal: React.FC<GlobalDuplicatesModalProps> = ({
             </button>
           </div>
         )}
-      </div>
 
-      {/* Confirmation Dialog */}
+      {/* Confirmation Dialog (inline inside embedded pane or modal overlay when standalone) */}
       {showConfirmDelete && selectedIds.size > 0 && (
         <div
-          className="fixed inset-0 z-60 flex items-center justify-center bg-slate-900/65 p-4"
+          className={
+            embedded
+              ? 'mx-3 sm:mx-4 mb-3 rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/90 p-4 shadow-md space-y-3 shrink-0'
+              : 'fixed inset-0 z-60 flex items-center justify-center bg-slate-900/65 p-4'
+          }
           dir="rtl"
           role="alertdialog"
-          aria-modal="true"
+          aria-modal={!embedded}
           aria-labelledby="dup-delete-confirm-title"
           onClick={(e) => {
             e.stopPropagation();
-            if (!deleting) setShowConfirmDelete(false);
+            if (!embedded && !deleting) setShowConfirmDelete(false);
           }}
         >
           <div
-            className="w-full max-w-md rounded-2xl border theme-border theme-surface p-6 shadow-2xl space-y-4"
+            className={
+              embedded
+                ? 'space-y-3'
+                : 'w-full max-w-md rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/90 p-5 shadow-2xl space-y-4'
+            }
             onClick={(e) => e.stopPropagation()}
           >
-            <h3
-              id="dup-delete-confirm-title"
-              className="text-base font-bold text-red-700 dark:text-red-400 flex items-center gap-2"
-            >
-              <Icon name="alert-triangle" size={20} />
-              <span>تأكيد الحذف النهائي</span>
-            </h3>
-            <p className="text-sm leading-relaxed">
-              سيتم حذف ({selectedIds.size}) بطاقة نهائيًا.
-            </p>
-            <div className="flex items-center justify-end gap-2 pt-2 border-t theme-border">
+            <div className="flex items-start gap-2.5">
+              <Icon
+                name="alert-triangle"
+                size={20}
+                className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5"
+              />
+              <div className="space-y-1.5">
+                <h3
+                  id="dup-delete-confirm-title"
+                  className="text-base font-bold text-amber-950 dark:text-amber-100"
+                >
+                  تأكيد النقل إلى سلة المحذوفات
+                </h3>
+                <p className="text-sm text-amber-950 dark:text-amber-100 leading-relaxed">
+                  سيتم نقل (<span className="font-bold tabular-nums">{selectedIds.size}</span>) بطاقة إلى سلة المحذوفات، وليس حذفًا نهائيًا. يمكنك استعادتها لاحقًا من السلة.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-amber-300/60 dark:border-amber-800/60">
               <button
                 type="button"
                 disabled={deleting}
                 onClick={() => setShowConfirmDelete(false)}
-                className="rounded-xl border theme-border px-4 py-2 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                className="rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3.5 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50"
               >
                 إلغاء
               </button>
@@ -471,14 +515,28 @@ export const GlobalDuplicatesModal: React.FC<GlobalDuplicatesModalProps> = ({
                 type="button"
                 disabled={deleting}
                 onClick={() => void handleConfirmDelete()}
-                className="rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                className="rounded-xl bg-red-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
               >
-                {deleting ? 'جارٍ الحذف...' : 'حذف'}
+                {deleting ? 'جارٍ النقل...' : 'نقل إلى السلة'}
               </button>
             </div>
           </div>
         </div>
       )}
+    </div>
+  );
+
+  if (embedded) {
+    return content;
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2 sm:p-4"
+      dir="rtl"
+      onClick={onClose}
+    >
+      {content}
     </div>
   );
 };

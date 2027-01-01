@@ -46,7 +46,7 @@ export const THEME_GROUPS: ThemeGroupDefinition[] = [
     id: 'light',
     nameAr: 'فاتح',
     nameEn: 'Light',
-    descriptionAr: 'مجموعة الأنماط الفاتحة والملونة (11 نمطًا)',
+    descriptionAr: 'مجموعة الأنماط الفاتحة والملونة (10 أنماط)',
     defaultThemeId: 'light',
   },
   {
@@ -54,7 +54,7 @@ export const THEME_GROUPS: ThemeGroupDefinition[] = [
     nameAr: 'داكن',
     nameEn: 'Dark',
     descriptionAr: 'أنماط ليلية عميقة تقلل إجهاد العين وتبرز التفاصيل',
-    defaultThemeId: 'dark',
+    defaultThemeId: 'dark_volcanic',
   },
 ];
 
@@ -114,7 +114,7 @@ function makeTheme(
 
 export const THEME_DEFINITIONS: ThemeDefinition[] = [
   // ==========================================
-  // 1. فاتح (Light) — 11 نمطًا
+  // 1. فاتح (Light) — 10 أنماط
   // ==========================================
   makeTheme('light_stained_glass', 'light', 'الزجاج الملون', 'Stained Glass', false, {
     bg: '#f5f3ff',
@@ -204,17 +204,6 @@ export const THEME_DEFINITIONS: ThemeDefinition[] = [
     border: '#9c6644',
     onAccent: '#ffffff',
   }),
-  makeTheme('ocean', 'light', 'المحيط الأزرق', 'Ocean', false, {
-    bg: '#f0f9ff',
-    surface: '#ffffff',
-    elevated: '#e0f2fe',
-    accent: '#0284c7',
-    accentSoft: '#bae6fd',
-    text: '#082f49',
-    textMuted: '#0369a1',
-    border: '#38bdf8',
-    onAccent: '#ffffff',
-  }),
   makeTheme('forest_royal_blue', 'light', 'الأزرق الملكي', 'Royal Blue', false, {
     bg: '#eff6ff',
     surface: '#ffffff',
@@ -239,7 +228,7 @@ export const THEME_DEFINITIONS: ThemeDefinition[] = [
   }),
 
   // ==========================================
-  // 2. داكن (Dark) — 6 أنماط
+  // 2. داكن (Dark) — 5 أنماط
   // ==========================================
   makeTheme('dark_volcanic', 'dark', 'البركاني', 'Volcanic', true, {
     bg: '#18181b',
@@ -284,17 +273,6 @@ export const THEME_DEFINITIONS: ThemeDefinition[] = [
     textMuted: '#cbd5e1',
     border: '#eab308',
     onAccent: '#0f172a',
-  }),
-  makeTheme('dark', 'dark', 'الليلي الداكن', 'Dark', true, {
-    bg: '#0b1220',
-    surface: '#131c2e',
-    elevated: '#1b2840',
-    accent: '#2dd4bf',
-    accentSoft: '#134e4a',
-    text: '#f8fafc',
-    textMuted: '#94a3b8',
-    border: '#2dd4bf',
-    onAccent: '#042f2e',
   }),
   makeTheme('dark_neon', 'dark', 'النيون', 'Neon', true, {
     bg: '#050505',

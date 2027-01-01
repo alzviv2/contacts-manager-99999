@@ -16,9 +16,10 @@ export interface TrashDisplayGroup {
  * Strictly groups Trash contacts by explicit operation identifier (`batchId`)
  * and individual record identifier (`id`), never by contact names or timestamps.
  *
- * - Records deleted together via bulk delete share one `batchId` and render
- *   as a single expandable group labeled "حذف جماعي".
- * - Records deleted individually have no `batchId` and render standalone by name.
+ * - Records deleted together via bulk delete (2 or more remaining records sharing
+ *   one `batchId`) render as a single expandable group labeled "حذف جماعي".
+ * - Single deleted records (no `batchId`, legacy single-record `batchId`, or a bulk
+ *   delete with only 1 remaining record) render standalone by contact name.
  */
 export function groupTrashContactsForDisplay(
   items: TrashContact[]
@@ -40,6 +41,10 @@ export function groupTrashContactsForDisplay(
   const groups: TrashDisplayGroup[] = [];
 
   for (const [batchId, list] of byBatchId.entries()) {
+    if (list.length === 1) {
+      singles.push(list[0]);
+      continue;
+    }
     const sortedItems = [...list].sort((a, b) => a.name.localeCompare(b.name, 'ar'));
     const latestDeletedAt = sortedItems.reduce((max, x) => Math.max(max, x.deletedAt || 0), 0);
     groups.push({

@@ -32,6 +32,7 @@ interface AccountsModalProps {
   currentAccount: UserAccount;
   onClose: () => void;
   onBack?: () => void;
+  dockedInGear?: boolean;
 }
 
 const ROLE_LABELS = ACCOUNT_ROLE_LABELS;
@@ -40,6 +41,7 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
   currentAccount,
   onClose,
   onBack,
+  dockedInGear = false,
 }) => {
   const [activeTab, setActiveTab] = useState<'accounts' | 'permissions'>('accounts');
   const [users, setUsers] = useState<UserAccount[]>([]);
@@ -371,12 +373,209 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
     }
   };
 
+  const renderScopedAccountDetailsBody = () => {
+    if (!scopedAccountSnapshot) return null;
+    return (
+      <>
+        <div className="flex items-center justify-between border-b theme-border px-5 py-4 gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <SettingsBackButton
+              onClick={handleCloseAccountPermissions}
+              disabled={savingAccountPerms}
+              label="رجوع"
+            />
+            <Icon name="shield" className="h-5 w-5 shrink-0 text-[var(--app-primary-strong)]" />
+            <div className="min-w-0">
+              <h3 id="scoped-account-permissions-title" className="text-base font-bold truncate">
+                صلاحيات الحساب
+              </h3>
+              <p className="text-xs theme-muted-text truncate">
+                {scopedAccountSnapshot.account.displayName}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={savingAccountPerms}
+            onClick={dockedInGear ? onClose : handleCloseAccountPermissions}
+            className="min-h-[48px] min-w-[48px] inline-flex items-center justify-center rounded-xl theme-muted-text hover:opacity-80 theme-elevated shrink-0"
+            data-tooltip="إغلاق"
+            aria-label={dockedInGear ? 'إغلاق القسم' : 'إغلاق نافذة صلاحيات الحساب'}
+          >
+            <Icon name="x" className="h-5 w-5" />
+          </button>
+        </div>
+      </>
+    );
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
       dir="rtl"
       onClick={onClose}
     >
+      {dockedInGear && scopedAccountSnapshot ? (
+        <div
+          key={scopedAccountSnapshot.account.uid}
+          className="w-[90vw] max-w-full h-auto rounded-xl border theme-surface shadow-xl flex flex-col max-h-[90dvh] overflow-hidden"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {renderScopedAccountDetailsBody()}
+          <div className="p-5 overflow-y-auto flex-1 space-y-4">
+            {accountPermError && (
+              <div className="rounded-xl border border-red-400/50 theme-elevated px-4 py-3 text-sm text-red-700 dark:text-red-300">
+                {accountPermError}
+              </div>
+            )}
+
+            {accountPermStatus && (
+              <div className="rounded-xl border theme-border theme-accent-soft px-4 py-3 text-sm font-medium flex items-center gap-2">
+                <Icon name="check" className="h-4 w-4 shrink-0 text-[var(--app-primary-strong)]" />
+                <span>{accountPermStatus}</span>
+              </div>
+            )}
+
+            <div className="rounded-xl border theme-border theme-elevated p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs theme-muted-text">المستخدم المحدد</div>
+                  <div className="text-base font-bold truncate">
+                    {scopedAccountSnapshot.account.displayName}
+                  </div>
+                  <div className="text-xs theme-muted-text font-mono-tabular truncate" dir="ltr">
+                    {scopedAccountSnapshot.account.email}
+                  </div>
+                </div>
+                <span className="inline-flex items-center rounded-lg border theme-border theme-surface px-2.5 py-1 text-xs font-semibold">
+                  {ROLE_LABELS[scopedAccountSnapshot.account.role]}
+                </span>
+              </div>
+
+              <div className="pt-2 border-t theme-border/60 space-y-1.5">
+                <label
+                  htmlFor="scoped-account-role-select-docked"
+                  className="block text-xs font-semibold"
+                >
+                  الدور
+                </label>
+                <select
+                  id="scoped-account-role-select-docked"
+                  disabled={busyUid === scopedAccountSnapshot.account.uid || savingAccountPerms}
+                  value={scopedAccountSnapshot.account.role}
+                  onChange={(e) => {
+                    const nextRole = e.target.value as UserRole;
+                    void handleUpdateUser(
+                      scopedAccountSnapshot.account,
+                      nextRole,
+                      scopedAccountSnapshot.account.active,
+                      `تم تحديث دور حساب (${scopedAccountSnapshot.account.displayName}) إلى «${ROLE_LABELS[nextRole]}» فقط.`,
+                      true
+                    );
+                  }}
+                  className="w-full min-h-[48px] rounded-xl border theme-border theme-surface px-3.5 text-sm focus:border-[var(--app-primary-strong)] focus:outline-none disabled:opacity-60"
+                >
+                  {accountRoleOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <p className="text-xs theme-muted-text">
+                {scopedAccountSnapshot.isSuperAdmin
+                  ? 'يمتلك المدير الرئيسي جميع الصلاحيات دائماً ولا يمكن تقييدها.'
+                  : scopedAccountSnapshot.hasCustomPolicy
+                  ? 'يمتلك هذا الحساب صلاحيات مخصصة مرتبطة به وحده.'
+                  : 'يرث هذا الحساب حالياً صلاحيات دوره تلقائياً، وأي تعديل هنا ينطبق عليه وحده.'}
+              </p>
+            </div>
+
+            {!scopedAccountSnapshot.isSuperAdmin && (
+              <>
+                <div className="space-y-4">
+                  {scopedAccountAssignableDefs.map((group) => (
+                    <div
+                      key={group.section}
+                      className="rounded-xl border theme-border theme-surface overflow-hidden"
+                    >
+                      <div className="border-b theme-border theme-elevated px-4 py-2.5 text-xs font-bold theme-muted-text">
+                        {group.title}
+                      </div>
+                      <div className="divide-y divide-[var(--app-border)]/30">
+                        {group.items.map((def) => {
+                          const checked = accountDraftKeys.has(def.key);
+                          return (
+                            <label
+                              key={def.key}
+                              className={`flex items-start gap-3 px-4 py-3 min-h-[48px] cursor-pointer transition-colors ${
+                                checked ? 'theme-accent-soft' : 'hover:opacity-90'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleAccountDraftKey(def.key)}
+                                className="mt-1 h-5 w-5 shrink-0 rounded accent-[var(--app-primary-strong)] cursor-pointer"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-sm font-semibold">{def.title}</div>
+                                <div className="text-xs theme-muted-text">{def.description}</div>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t theme-border">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingAccountPerms}
+                      onClick={() =>
+                        setAccountDraftKeys(new Set(scopedAccountSnapshot.assignableKeys))
+                      }
+                      className="min-h-[48px] rounded-xl border theme-border theme-elevated px-4 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                    >
+                      تحديد الكل
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingAccountPerms}
+                      onClick={() => setAccountDraftKeys(new Set())}
+                      className="min-h-[48px] rounded-xl border theme-border theme-elevated px-4 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                    >
+                      إلغاء الكل
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingAccountPerms || !scopedAccountSnapshot.hasCustomPolicy}
+                      onClick={() => void handleResetScopedAccountPermissions()}
+                      className="min-h-[48px] inline-flex items-center gap-1.5 rounded-xl border theme-border theme-surface px-4 text-xs font-semibold hover:opacity-90 disabled:opacity-40"
+                    >
+                      <Icon name="rotate-ccw" className="h-4 w-4" />
+                      <span>إعادة للوضع الافتراضي</span>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingAccountPerms}
+                    onClick={() => void handleSaveScopedAccountPermissions()}
+                    className="min-h-[48px] inline-flex items-center gap-2 rounded-xl bg-[var(--app-primary-strong)] px-6 text-sm font-semibold text-[var(--app-on-accent)] hover:opacity-90 disabled:opacity-50"
+                  >
+                    <Icon name="check" className="h-4 w-4" />
+                    <span>{savingAccountPerms ? 'جارٍ الحفظ...' : 'حفظ الصلاحيات'}</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      ) : (
       <div
         className="w-[90vw] max-w-full h-auto rounded-xl border theme-surface shadow-xl flex flex-col max-h-[90dvh]"
         onClick={(e) => e.stopPropagation()}
@@ -764,9 +963,10 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
           )}
         </div>
       </div>
+      )}
 
-      {/* Focused Account-Scoped Permissions Window */}
-      {scopedAccountSnapshot && (
+      {/* Focused Account-Scoped Permissions Window (standalone modal mode) */}
+      {!dockedInGear && scopedAccountSnapshot && (
         <div
           key={scopedAccountSnapshot.account.uid}
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4"

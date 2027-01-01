@@ -690,7 +690,10 @@ export const ContactFormModal: React.FC<ContactFormModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 pt-2 sm:pt-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4"
       dir="rtl"
     >
-      <div className="h-auto w-[90vw] max-w-full mx-auto rounded-2xl border theme-surface shadow-xl flex flex-col max-h-[calc(100dvh-1.5rem-env(safe-area-inset-bottom))] sm:max-h-[90dvh] overflow-hidden">
+      <div
+        data-anchor-max-width="580"
+        className="h-auto w-[90vw] max-w-full mx-auto rounded-2xl border theme-surface shadow-xl flex flex-col max-h-[calc(100dvh-1.5rem-env(safe-area-inset-bottom))] sm:max-h-[90dvh] overflow-hidden"
+      >
         {/* Header */}
         <div className="flex items-center justify-between gap-6 border-b border-slate-200 dark:border-slate-700 px-5 sm:px-6 py-3.5 shrink-0">
           <h2 className="text-lg font-bold whitespace-nowrap">
